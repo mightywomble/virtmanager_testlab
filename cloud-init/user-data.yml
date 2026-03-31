@@ -1,0 +1,33 @@
+#cloud-config
+hostname: ${hostname}
+fqdn: ${hostname}.localdomain
+
+package_update: true
+package_upgrade: true
+
+packages:
+  - curl
+  - wget
+  - git
+  - htop
+  - net-tools
+  - vim
+  - openssh-server
+
+ssh:
+  enabled: true
+
+users:
+  - name: ubuntu
+    groups: [adm, sudo]
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    ssh_authorized_keys: []
+
+runcmd:
+  - systemctl enable ssh
+  - systemctl start ssh
+
+power_state:
+  mode: reboot
+  delay: 1
