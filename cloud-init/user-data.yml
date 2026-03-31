@@ -5,7 +5,7 @@ manage_etc_hosts: true
 locale: en_GB.UTF-8
 timezone: UTC
 package_update: true
-package_upgrade: false
+package_upgrade: true
 packages:
   - curl
   - wget
@@ -33,3 +33,6 @@ resize_rootfs: true
 runcmd:
   - systemctl enable --now qemu-guest-agent || true
   - systemctl enable --now ssh || systemctl enable --now sshd || true
+power_state:
+  mode: reboot
+  delay: now
