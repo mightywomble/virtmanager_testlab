@@ -36,20 +36,32 @@ The virtual machines boot from the Ubuntu cloud image and are configured on firs
 terraform init
 ```
 
-### Review Changes
+### Rebuild the Environment
+```bash
+terraform destroy -auto-approve
+terraform plan --out plan.out
+terraform apply plan.out
+```
+
+### Review Changes Only
 ```bash
 terraform plan
 ```
 
-### Create Infrastructure
-```bash
-terraform apply
-```
-
 ### Destroy Infrastructure
 ```bash
-terraform destroy
+terraform destroy -auto-approve
 ```
+
+### Current Terraform Outputs After Apply
+
+- `network_info.network_name`: `k8s-network`
+- `network_info.network_cidr`: `192.168.123.0/24`
+- `k8s_nodes.k8smaster`: 2 vCPU, 4096 MB RAM
+- `k8s_nodes.k8snode1`: 2 vCPU, 4096 MB RAM
+- `k8s_nodes.k8snode2`: 2 vCPU, 4096 MB RAM
+- `rancher_node.name`: `rancher`
+- `rancher_node`: 4 vCPU, 8192 MB RAM
 
 ## Configuration Files
 
@@ -77,7 +89,7 @@ VMs are configured with cloud-init for:
 - Hostname setup
 - DHCP networking
 - SSH server installation and enablement
-- Package updates and basic tools
+- Package updates, package upgrades, and an immediate reboot on first boot
 - Root filesystem auto-grow
 - `david` user creation with password login and passwordless sudo
 
@@ -91,6 +103,7 @@ VMs are configured with cloud-init for:
 ## Notes
 
 - VMs are created in the running state
+- VMs are configured with `autostart = true`
 - The deployment uses the Ubuntu cloud image instead of a live installer ISO
 - The storage pool defaults to `/var/lib/libvirt/images-k8s`
 - All VMs use SPICE graphics protocol for console access
