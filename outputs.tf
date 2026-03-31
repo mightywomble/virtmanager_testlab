@@ -3,8 +3,8 @@ output "k8s_nodes" {
   value = {
     for key, node in libvirt_domain.k8s_nodes :
     node.name => {
-      id   = node.id
-      vcpu = node.vcpu
+      id        = node.id
+      vcpu      = node.vcpu
       memory_mb = node.memory
     }
   }
@@ -13,9 +13,9 @@ output "k8s_nodes" {
 output "rancher_node" {
   description = "Rancher node details"
   value = {
-    id   = libvirt_domain.rancher.id
-    name = libvirt_domain.rancher.name
-    vcpu = libvirt_domain.rancher.vcpu
+    id        = libvirt_domain.rancher.id
+    name      = libvirt_domain.rancher.name
+    vcpu      = libvirt_domain.rancher.vcpu
     memory_mb = libvirt_domain.rancher.memory
   }
 }

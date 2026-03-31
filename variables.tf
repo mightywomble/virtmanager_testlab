@@ -1,7 +1,7 @@
-variable "iso_path" {
-  description = "Path to the Ubuntu ISO file"
+variable "ubuntu_image_source" {
+  description = "Path or URL to the Ubuntu cloud image"
   type        = string
-  default     = "/home/david/ISO/ubuntu-24.04.4-live-server-amd64.iso"
+  default     = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
 }
 
 variable "libvirt_pool_path" {

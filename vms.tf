@@ -2,21 +2,21 @@
 resource "libvirt_cloudinit_disk" "commoninit" {
   for_each = merge(var.k8s_nodes, { rancher = var.rancher_node })
 
-  name           = "${each.value.name}-cloudinit.iso"
-  pool           = libvirt_pool.ubuntu.name
-  user_data      = base64encode(templatefile("${path.module}/cloud-init/user-data.yml", {
+  name = "${each.value.name}-cloudinit.iso"
+  pool = libvirt_pool.ubuntu.name
+  user_data = templatefile("${path.module}/cloud-init/user-data.yml", {
     hostname = each.value.name
-  }))
-  network_config = base64encode(templatefile("${path.module}/cloud-init/network-config.yml", {}))
+  })
+  network_config = templatefile("${path.module}/cloud-init/network-config.yml", {})
 }
 
-# Create volume from ISO for each VM
-resource "libvirt_volume" "ubuntu_iso" {
-  name   = "ubuntu-iso"
+resource "libvirt_volume" "ubuntu_base" {
+  name   = "ubuntu-noble-base.qcow2"
   pool   = libvirt_pool.ubuntu.name
-  source = var.iso_path
-  format = "raw"
+  source = var.ubuntu_image_source
+  format = "qcow2"
 }
+
 
 # Create storage pool for VMs
 resource "libvirt_pool" "ubuntu" {
@@ -29,11 +29,11 @@ resource "libvirt_pool" "ubuntu" {
 resource "libvirt_domain" "k8s_nodes" {
   for_each = var.k8s_nodes
 
-  name       = each.value.name
-  memory     = each.value.memory
-  vcpu       = each.value.vcpu
-  running    = false
-  autostart  = false
+  name      = each.value.name
+  memory    = each.value.memory
+  vcpu      = each.value.vcpu
+  running   = true
+  autostart = true
 
   cpu {
     mode = "host-passthrough"
@@ -71,11 +71,11 @@ resource "libvirt_domain" "k8s_nodes" {
 
 # Rancher Node
 resource "libvirt_domain" "rancher" {
-  name       = var.rancher_node.name
-  memory     = var.rancher_node.memory
-  vcpu       = var.rancher_node.vcpu
-  running    = false
-  autostart  = false
+  name      = var.rancher_node.name
+  memory    = var.rancher_node.memory
+  vcpu      = var.rancher_node.vcpu
+  running   = true
+  autostart = true
 
   cpu {
     mode = "host-passthrough"
@@ -113,18 +113,19 @@ resource "libvirt_domain" "rancher" {
 
 # Volumes for K8s nodes
 resource "libvirt_volume" "k8s_disk" {
-  for_each = var.k8s_nodes
-
-  name   = "${each.value.name}-disk.qcow2"
-  pool   = libvirt_pool.ubuntu.name
-  size   = each.value.disk_size * 1024 * 1024 * 1024
-  format = "qcow2"
+  for_each       = var.k8s_nodes
+  name           = "${each.value.name}-disk.qcow2"
+  pool           = libvirt_pool.ubuntu.name
+  base_volume_id = libvirt_volume.ubuntu_base.id
+  size           = each.value.disk_size * 1024 * 1024 * 1024
+  format         = "qcow2"
 }
 
 # Volume for Rancher node
 resource "libvirt_volume" "rancher_disk" {
-  name   = "${var.rancher_node.name}-disk.qcow2"
-  pool   = libvirt_pool.ubuntu.name
-  size   = var.rancher_node.disk_size * 1024 * 1024 * 1024
-  format = "qcow2"
+  name           = "${var.rancher_node.name}-disk.qcow2"
+  pool           = libvirt_pool.ubuntu.name
+  base_volume_id = libvirt_volume.ubuntu_base.id
+  size           = var.rancher_node.disk_size * 1024 * 1024 * 1024
+  format         = "qcow2"
 }

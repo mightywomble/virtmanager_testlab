@@ -1,10 +1,11 @@
 #cloud-config
 hostname: ${hostname}
 fqdn: ${hostname}.localdomain
-
+manage_etc_hosts: true
+locale: en_GB.UTF-8
+timezone: UTC
 package_update: true
-package_upgrade: true
-
+package_upgrade: false
 packages:
   - curl
   - wget
@@ -12,22 +13,23 @@ packages:
   - htop
   - net-tools
   - vim
+  - qemu-guest-agent
   - openssh-server
-
-ssh:
-  enabled: true
-
+ssh_pwauth: true
+disable_root: true
 users:
-  - name: ubuntu
+  - default
+  - name: david
+    gecos: David Field
     groups: [adm, sudo]
     sudo: ALL=(ALL) NOPASSWD:ALL
     shell: /bin/bash
-    ssh_authorized_keys: []
-
+    plain_text_passwd: Qw3rty123?
+    lock_passwd: false
+growpart:
+  mode: auto
+  devices: ["/"]
+resize_rootfs: true
 runcmd:
-  - systemctl enable ssh
-  - systemctl start ssh
-
-power_state:
-  mode: reboot
-  delay: 1
+  - systemctl enable --now qemu-guest-agent || true
+  - systemctl enable --now ssh || systemctl enable --now sshd || true

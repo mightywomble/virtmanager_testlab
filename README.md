@@ -1,6 +1,7 @@
 # Kubernetes Cluster on QEMU/KVM with Terraform
 
-This Terraform configuration creates 4 Ubuntu 24.04 virtual machines on QEMU/KVM using libvirt:
+This Terraform configuration creates 4 Ubuntu 24.04 virtual machines on QEMU/KVM using libvirt.
+The virtual machines boot from the Ubuntu cloud image and are configured on first boot with cloud-init.
 
 ## VM Configuration
 
@@ -25,8 +26,8 @@ This Terraform configuration creates 4 Ubuntu 24.04 virtual machines on QEMU/KVM
 3. **Terraform Libvirt Provider**
    - Install Terraform Libvirt provider (handled automatically via provider block)
 
-4. **Ubuntu ISO**
-   - Required: `/home/david/ISO/ubuntu-24.04.4-live-server-amd64.iso`
+4. **Ubuntu cloud image access**
+   - Default image source: `https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img`
 
 ## Usage
 
@@ -62,25 +63,34 @@ terraform destroy
 ## Network Details
 
 - Network Name: `k8s-network`
-- Network CIDR: `192.168.122.0/24`
+- Network CIDR: `192.168.123.0/24`
 - Mode: NAT
 - IP Assignments:
-  - k8smaster: `192.168.122.10`
-  - k8snode1: `192.168.122.11`
-  - k8snode2: `192.168.122.12`
-  - rancher: `192.168.122.20`
+  - k8smaster: `192.168.123.10`
+  - k8snode1: `192.168.123.11`
+  - k8snode2: `192.168.123.12`
+  - rancher: `192.168.123.20`
 
 ## Cloud-Init Configuration
 
 VMs are configured with cloud-init for:
 - Hostname setup
+- DHCP networking
 - SSH server installation and enablement
 - Package updates and basic tools
-- Standard Ubuntu user with passwordless sudo
+- Root filesystem auto-grow
+- `david` user creation with password login and passwordless sudo
+
+## Image and Login Details
+
+- Base image variable: `ubuntu_image_source`
+- Storage pool path default: `/var/lib/libvirt/images-k8s`
+- Default login username: `david`
+- Default login password: `Qw3rty123?`
 
 ## Notes
 
-- VMs are created in `stopped` state (`running = false`)
-- SSH keys should be added to the `ssh_authorized_keys` list in `cloud-init/user-data.yml`
-- The storage pool defaults to `/var/lib/libvirt/images`
+- VMs are created in the running state
+- The deployment uses the Ubuntu cloud image instead of a live installer ISO
+- The storage pool defaults to `/var/lib/libvirt/images-k8s`
 - All VMs use SPICE graphics protocol for console access
