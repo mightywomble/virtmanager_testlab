@@ -107,3 +107,20 @@ VMs are configured with cloud-init for:
 - The deployment uses the Ubuntu cloud image instead of a live installer ISO
 - The storage pool defaults to `/var/lib/libvirt/images-k8s`
 - All VMs use SPICE graphics protocol for console access
+
+## Post-Provision Configuration with Ansible
+
+Terraform remains responsible for creating the VMs. Additional software can then be applied with Ansible after `terraform apply`.
+
+Example inventory:
+- `playbooks/inventory/lab.yml`
+
+Example playbook:
+- `playbooks/rancher/docker.yml` installs Docker on `rancher` and adds `david` to the `docker` group
+
+Run the first example after Terraform completes:
+```bash
+ansible-playbook -i playbooks/inventory/lab.yml playbooks/rancher/docker.yml --ask-pass --ask-become-pass
+```
+
+As more configuration is needed, add additional playbooks under role-specific subdirectories in `playbooks/` and run only the ones needed for that apply cycle.
