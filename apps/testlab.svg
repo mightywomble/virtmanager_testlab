@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="TestLab icon">
+  <rect x="8" y="8" width="112" height="112" rx="20" fill="#1f2937"/>
+  <rect x="20" y="20" width="88" height="88" rx="14" fill="#0f766e"/>
+  <path d="M34 42h60v10H34zm0 18h38v10H34zm0 18h60v10H34z" fill="#ecfeff"/>
+  <path d="M80 58l18 10-18 10z" fill="#f59e0b"/>
+</svg>

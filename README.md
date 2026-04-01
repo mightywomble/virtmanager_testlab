@@ -61,6 +61,23 @@ python apps/run_lab_wizard.py
 - `PySide6>=6.7`
 - `PyYAML>=6.0`
 
+## Desktop Launcher
+
+A desktop entry is included for launching TestLab from an application menu or desktop icon.
+
+- Desktop file in the repo: `apps/TestLab.desktop`
+- Launcher script: `apps/testlab-launcher.sh`
+- Icon asset: `apps/testlab.svg`
+
+The launcher script starts the app with `apps/.venv`. If that virtual environment does not exist yet, it creates it and installs the dependencies from `apps/requirements.txt` before launching the GUI.
+
+To install the desktop entry locally:
+```bash
+mkdir -p ~/.local/share/applications
+chmod +x apps/testlab-launcher.sh
+install -m 0644 apps/TestLab.desktop ~/.local/share/applications/TestLab.desktop
+```
+
 ## Terraform Variable Files
 
 - `terraform.tfvars.example.json` contains a sample configuration you can copy and adjust

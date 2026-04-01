@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=TestLab
+Comment=Launch the K8s Terraform lab wizard
+Exec=/home/david/code/gitea/k8s_terraform/apps/testlab-launcher.sh
+Icon=/home/david/code/gitea/k8s_terraform/apps/testlab.svg
+Path=/home/david/code/gitea/k8s_terraform
+Terminal=false
+Categories=Development;System;
+StartupNotify=true
