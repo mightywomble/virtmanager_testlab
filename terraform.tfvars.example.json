@@ -1,0 +1,30 @@
+{
+  "network_name": "k8s-network",
+  "network_cidr": "192.168.123.0/24",
+  "k8s_nodes": {
+    "n01_k8smaster": {
+      "name": "k8smaster",
+      "vcpu": 2,
+      "memory": 4096,
+      "disk_size": 80
+    },
+    "n02_k8snode1": {
+      "name": "k8snode1",
+      "vcpu": 2,
+      "memory": 4096,
+      "disk_size": 80
+    },
+    "n03_k8snode2": {
+      "name": "k8snode2",
+      "vcpu": 2,
+      "memory": 4096,
+      "disk_size": 80
+    }
+  },
+  "rancher_node": {
+    "name": "rancher",
+    "vcpu": 4,
+    "memory": 8192,
+    "disk_size": 120
+  }
+}

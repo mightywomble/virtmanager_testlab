@@ -29,6 +29,48 @@ The virtual machines boot from the Ubuntu cloud image and are configured on firs
 4. **Ubuntu cloud image access**
    - Default image source: `https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img`
 
+5. **Python application dependencies**
+   - Python 3 with `venv`
+   - Install the Python packages from `apps/requirements.txt`:
+     - `PySide6>=6.7`
+     - `PyYAML>=6.0`
+
+## Python Lab Wizard Setup
+
+The repository includes a local GUI helper under `apps/` that can generate `terraform.tfvars.json`, build a temporary Ansible inventory, and run Terraform plus selected playbooks.
+
+### Create the virtual environment
+```bash
+python3 -m venv apps/.venv
+source apps/.venv/bin/activate
+pip install --upgrade pip
+pip install -r apps/requirements.txt
+```
+
+For fish:
+```bash
+source apps/.venv/bin/activate.fish
+```
+
+### Launch the app
+```bash
+python apps/run_lab_wizard.py
+```
+
+### Python dependencies installed by pip
+- `PySide6>=6.7`
+- `PyYAML>=6.0`
+
+## Terraform Variable Files
+
+- `terraform.tfvars.example.json` contains a sample configuration you can copy and adjust
+- `terraform.tfvars.json` is treated as a generated local file and is not committed
+
+To start from the example file:
+```bash
+cp terraform.tfvars.example.json terraform.tfvars.json
+```
+
 ## Usage
 
 ### Initialize Terraform
@@ -45,12 +87,20 @@ terraform apply plan.out
 
 ### Review Changes Only
 ```bash
-terraform plan
+terraform plan -var-file=terraform.tfvars.json
 ```
 
 ### Destroy Infrastructure
 ```bash
 terraform destroy -auto-approve
+```
+
+### Apply using the example-backed tfvars file
+```bash
+cp terraform.tfvars.example.json terraform.tfvars.json
+terraform init
+terraform plan --out plan.out -var-file=terraform.tfvars.json
+terraform apply plan.out
 ```
 
 ### Current Terraform Outputs After Apply
@@ -70,7 +120,9 @@ terraform destroy -auto-approve
 - `network.tf` - Network configuration
 - `vms.tf` - VM resources and disk volumes
 - `outputs.tf` - Output values
+- `terraform.tfvars.example.json` - Example Terraform input values
 - `cloud-init/` - Cloud-init configuration templates
+- `apps/` - Local PySide6 lab wizard and supporting Python modules
 
 ## Network Details
 
