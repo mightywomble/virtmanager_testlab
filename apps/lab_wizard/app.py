@@ -7,6 +7,8 @@ from typing import Iterable
 import json
 import subprocess
 
+import yaml
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette
 
@@ -1435,51 +1437,19 @@ class LabWizardWindow(QMainWindow):
         return success_map
 
     def _write_libvirt_inventory_ini(self, nodes: list[DiscoveredNode]) -> Path:
-        """Write an INI inventory for libvirt connection.
+        """Write a minimal INI inventory for libvirt connection.
 
-        - Hosts are defined with vars under [build]
-        - Role/groups are also emitted so playbooks that target groups (e.g. rancher_nodes)
-          match correctly.
+        We keep a single group ([build]) here. Some playbooks may target other host
+        patterns (e.g. `hosts: rancher_nodes`). For those, the app generates a
+        per-playbook inventory overlay at deploy time.
         """
 
         out_path = generated_dir(APP_ROOT) / "inventory.ini"
-
-        successful_names = {n.name for n in nodes}
-
-        # Map hostname -> groups based on current state (roles + extra groups)
-        hostname_to_groups: dict[str, list[str]] = {}
-        for node_cfg in self.state.nodes:
-            if node_cfg.name not in successful_names:
-                continue
-            groups: list[str] = []
-            # baseline groups to preserve existing playbook expectations
-            if node_cfg.role == "rancher":
-                groups.append("rancher_nodes")
-            else:
-                groups.append("k8s_nodes")
-                groups.append(ROLE_GROUPS.get(node_cfg.role, "generic_nodes"))
-            groups.extend(group for group in node_cfg.extra_groups if group not in groups)
-            hostname_to_groups[node_cfg.name] = groups
-
-        # Always include the required [build] group
         lines: list[str] = ["[build]"]
         for node in nodes:
             lines.append(
                 f"{node.name} ansible_connection=community.libvirt.libvirt_qemu ansible_libvirt_uri=qemu:///system"
             )
-
-        # Emit additional groups (just hostnames; vars come from [build])
-        group_to_hosts: dict[str, list[str]] = {}
-        for hostname, groups in hostname_to_groups.items():
-            for group in groups:
-                group_to_hosts.setdefault(group, []).append(hostname)
-
-        for group in sorted(group_to_hosts.keys()):
-            lines.append("")
-            lines.append(f"[{group}]")
-            for hostname in sorted(group_to_hosts[group]):
-                lines.append(hostname)
-
         out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return out_path
 
@@ -1634,6 +1604,81 @@ class LabWizardWindow(QMainWindow):
 
         dialog.exec()
 
+    def _expand_targets_to_hosts(self, targets: list[str]) -> list[str]:
+        """Expand selected targets (hostnames or groups) into concrete hostnames."""
+
+        hostnames = {node.name for node in self.state.nodes}
+        result: set[str] = set()
+
+        # Precompute group membership from state
+        group_to_hosts: dict[str, set[str]] = {"all": set(hostnames)}
+        for node in self.state.nodes:
+            group_to_hosts.setdefault(node.name, set()).add(node.name)
+            if node.role == "rancher":
+                group_to_hosts.setdefault("rancher_nodes", set()).add(node.name)
+            else:
+                group_to_hosts.setdefault("k8s_nodes", set()).add(node.name)
+                group_to_hosts.setdefault(ROLE_GROUPS.get(node.role, "generic_nodes"), set()).add(node.name)
+            for extra in node.extra_groups:
+                group_to_hosts.setdefault(extra, set()).add(node.name)
+
+        for target in targets:
+            if target in hostnames:
+                result.add(target)
+            elif target in group_to_hosts:
+                result.update(group_to_hosts[target])
+
+        return sorted(result)
+
+    def _playbook_host_patterns(self, playbook_path: str) -> set[str]:
+        """Return all `hosts:` patterns used by plays in a playbook file."""
+
+        full_path = REPO_ROOT / playbook_path
+        if not full_path.exists():
+            return set()
+
+        try:
+            payload = yaml.safe_load(full_path.read_text(encoding="utf-8"))
+        except Exception:
+            return set()
+
+        patterns: set[str] = set()
+        if isinstance(payload, list):
+            for play in payload:
+                if isinstance(play, dict) and "hosts" in play:
+                    value = play.get("hosts")
+                    if isinstance(value, str) and value.strip():
+                        patterns.add(value.strip())
+        elif isinstance(payload, dict) and "hosts" in payload:
+            value = payload.get("hosts")
+            if isinstance(value, str) and value.strip():
+                patterns.add(value.strip())
+
+        return patterns
+
+    def _write_deploy_inventory_overlay(
+        self,
+        base_inventory_path: Path,
+        *,
+        hosts_pattern: str,
+        limited_hosts: list[str],
+    ) -> Path:
+        """Create a per-deploy inventory that defines the playbook's hosts pattern.
+
+        This keeps the persistent inventory as a single [build] group, while still
+        allowing playbooks that use `hosts: <group>` to match.
+        """
+
+        overlay_path = generated_dir(APP_ROOT) / f"inventory.deploy.{hosts_pattern}.ini"
+        base = base_inventory_path.read_text(encoding="utf-8")
+
+        lines: list[str] = [base.rstrip(), "", f"[{hosts_pattern}]"]
+        for host in limited_hosts:
+            lines.append(host)
+
+        overlay_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return overlay_path
+
     def deploy_ansible_playbooks(self) -> None:
         if self.ansible_inventory_ini_path is None:
             QMessageBox.warning(self, "Ansible Not Set Up", "Please run Setup Ansible first.")
@@ -1642,8 +1687,41 @@ class LabWizardWindow(QMainWindow):
         try:
             self._capture_state_from_widgets()
             _, _ = write_tfvars(REPO_ROOT, self.state)
-            inventory_path = self.ansible_inventory_ini_path
-            commands = build_ansible_playbooks(REPO_ROOT, inventory_path, self.state, use_ssh=False)
+
+            base_inventory_path = self.ansible_inventory_ini_path
+
+            commands: list[CommandSpec] = []
+            for assignment in self.state.playbooks:
+                if not assignment.enabled:
+                    continue
+
+                # Expand limits to concrete hostnames
+                limit_hosts = self._expand_targets_to_hosts(assignment.targets)
+                limit_expr = ",".join(limit_hosts) if limit_hosts else ""
+
+                # Ensure playbook host patterns exist in inventory (overlay if needed)
+                inventory_path = base_inventory_path
+                patterns = self._playbook_host_patterns(assignment.playbook_path)
+
+                # If playbook targets a non-built-in group, define it to the limited hosts.
+                # This is needed because Ansible matches play hosts BEFORE applying --limit.
+                for pat in patterns:
+                    if pat in {"all", "build"}:
+                        continue
+                    if limit_hosts:
+                        inventory_path = self._write_deploy_inventory_overlay(
+                            base_inventory_path,
+                            hosts_pattern=pat,
+                            limited_hosts=limit_hosts,
+                        )
+                        break
+
+                args = ["-i", str(inventory_path), assignment.playbook_path]
+                if limit_expr:
+                    args.extend(["--limit", limit_expr])
+
+                commands.append(CommandSpec(program="ansible-playbook", arguments=args, workdir=REPO_ROOT))
+
         except Exception as exc:
             QMessageBox.critical(self, "Config Error", str(exc))
             return
