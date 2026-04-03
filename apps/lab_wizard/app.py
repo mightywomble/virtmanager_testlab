@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from .generators import (
+    ROLE_GROUPS,
     available_target_names,
     build_warning_messages,
     write_temp_inventory,
@@ -1434,12 +1435,51 @@ class LabWizardWindow(QMainWindow):
         return success_map
 
     def _write_libvirt_inventory_ini(self, nodes: list[DiscoveredNode]) -> Path:
+        """Write an INI inventory for libvirt connection.
+
+        - Hosts are defined with vars under [build]
+        - Role/groups are also emitted so playbooks that target groups (e.g. rancher_nodes)
+          match correctly.
+        """
+
         out_path = generated_dir(APP_ROOT) / "inventory.ini"
-        lines = ["[build]"]
+
+        successful_names = {n.name for n in nodes}
+
+        # Map hostname -> groups based on current state (roles + extra groups)
+        hostname_to_groups: dict[str, list[str]] = {}
+        for node_cfg in self.state.nodes:
+            if node_cfg.name not in successful_names:
+                continue
+            groups: list[str] = []
+            # baseline groups to preserve existing playbook expectations
+            if node_cfg.role == "rancher":
+                groups.append("rancher_nodes")
+            else:
+                groups.append("k8s_nodes")
+                groups.append(ROLE_GROUPS.get(node_cfg.role, "generic_nodes"))
+            groups.extend(group for group in node_cfg.extra_groups if group not in groups)
+            hostname_to_groups[node_cfg.name] = groups
+
+        # Always include the required [build] group
+        lines: list[str] = ["[build]"]
         for node in nodes:
             lines.append(
                 f"{node.name} ansible_connection=community.libvirt.libvirt_qemu ansible_libvirt_uri=qemu:///system"
             )
+
+        # Emit additional groups (just hostnames; vars come from [build])
+        group_to_hosts: dict[str, list[str]] = {}
+        for hostname, groups in hostname_to_groups.items():
+            for group in groups:
+                group_to_hosts.setdefault(group, []).append(hostname)
+
+        for group in sorted(group_to_hosts.keys()):
+            lines.append("")
+            lines.append(f"[{group}]")
+            for hostname in sorted(group_to_hosts[group]):
+                lines.append(hostname)
+
         out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return out_path
 
