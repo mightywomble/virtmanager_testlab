@@ -309,8 +309,10 @@ class LabWizardWindow(QMainWindow):
         self.playbook_list.setSelectionMode(QAbstractItemView.SingleSelection)
         self.playbook_list.currentRowChanged.connect(self._render_playbook_details)
 
+        playbook_icon = self._icon_playbook()
         for playbook in self.scanned_playbooks:
             item = QListWidgetItem(playbook.relative_path)
+            item.setIcon(playbook_icon)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Unchecked)
             self.playbook_list.addItem(item)
@@ -528,9 +530,11 @@ class LabWizardWindow(QMainWindow):
     def _sync_playbook_checks(self) -> None:
         enabled_map = {playbook.playbook_path: playbook for playbook in self.state.playbooks}
         self.playbook_list.clear()
+        playbook_icon = self._icon_playbook()
         for playbook in self.scanned_playbooks:
             assignment = enabled_map.get(playbook.relative_path, PlaybookAssignment(playbook.relative_path))
             item = QListWidgetItem(playbook.relative_path)
+            item.setIcon(playbook_icon)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Checked if assignment.enabled else Qt.Unchecked)
             self.playbook_list.addItem(item)
