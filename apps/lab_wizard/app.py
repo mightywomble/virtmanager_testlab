@@ -2140,8 +2140,7 @@ class LabWizardWindow(QMainWindow):
 
         self.log_output.clear()
         self.run_summary.setText(f"Deploying {len(enabled)} playbooks...")
-        self.pages.setCurrentIndex(4)
-        self._update_nav()
+        self._show_run_page()
         self.runner = CommandRunner(commands, [])
         self.runner.command_started.connect(lambda command: self.log_output.appendPlainText(f"$ {command}"))
         self.runner.log_line.connect(self.log_output.appendPlainText)
@@ -2187,14 +2186,13 @@ class LabWizardWindow(QMainWindow):
         commands = [
             CommandSpec(
                 program="terraform",
-                arguments=[f"-chdir={REPO_ROOT}", "destroy", "-auto-approve", "-var-file=terraform.tfvars.json"],
-                workdir=REPO_ROOT,
+                arguments=[f"-chdir={self.terraform_root}", "destroy", "-auto-approve", "-var-file=terraform.tfvars.json"],
+                workdir=self.terraform_root,
             )
         ]
         self.log_output.clear()
         self.run_summary.setText("Destroying infrastructure...")
-        self.pages.setCurrentIndex(4)
-        self._update_nav()
+        self._show_run_page()
         self.runner = CommandRunner(commands, [])
         self.runner.command_started.connect(lambda command: self.log_output.appendPlainText(f"$ {command}"))
         self.runner.log_line.connect(self.log_output.appendPlainText)
@@ -2202,6 +2200,7 @@ class LabWizardWindow(QMainWindow):
         self.runner.start()
 
     def _handle_destroy_complete(self, success: bool) -> None:
+        self._set_action_button_result(self.terraform_destroy_button, success)
         if success:
             self.run_summary.setText(self.run_summary.text() + "\n\nInfrastructure destroyed successfully.")
             self.ssh_connected = False
