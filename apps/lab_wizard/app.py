@@ -9,6 +9,8 @@ import subprocess
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette
+
+import qtawesome as qta
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
@@ -206,6 +208,7 @@ class LabWizardWindow(QMainWindow):
         self._build_target_page()
         self._build_review_page()
         self._build_run_page()
+        self._apply_run_page_icons()
         self._refresh_from_state()
 
         nav = QHBoxLayout()
@@ -558,10 +561,16 @@ class LabWizardWindow(QMainWindow):
             None,
         )
         selected_targets = set(assignment.targets if assignment else [])
+
+        node_names = {node.name for node in self.state.nodes}
+        host_icon = self._icon_host()
+        group_icon = self._icon_group()
+
         for target in target_options:
             item = QListWidgetItem(target)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Checked if target in selected_targets else Qt.Unchecked)
+            item.setIcon(host_icon if target in node_names else group_icon)
             self.target_list.addItem(item)
         self.target_list.blockSignals(False)
 
@@ -665,6 +674,19 @@ class LabWizardWindow(QMainWindow):
                 font-size: 11pt;
             }
 
+            /* Make checkbox indicators obvious in lists */
+            QListWidget::indicator {
+                width: 16px;
+                height: 16px;
+                border: 1px solid #ffffff;
+                border-radius: 4px;
+                background: #000000;
+            }
+            QListWidget::indicator:checked {
+                background: #3daee9;
+                border: 1px solid #3daee9;
+            }
+
             QMainWindow, QWidget, QDialog, QMessageBox {
                 background-color: #000000;
                 color: #ffffff;
@@ -762,6 +784,46 @@ class LabWizardWindow(QMainWindow):
         """
 
         self.setStyleSheet(stylesheet)
+
+    def _icon_host(self):
+        # computer icon
+        return qta.icon("fa5s.desktop", color="#ffffff")
+
+    def _icon_group(self):
+        return qta.icon("fa5s.layer-group", color="#ffffff")
+
+    def _icon_play(self):
+        return qta.icon("fa5s.play", color="#ffffff")
+
+    def _icon_close(self):
+        return qta.icon("fa5s.times", color="#ffffff")
+
+    def _icon_plan(self):
+        return qta.icon("fa5s.clipboard-list", color="#ffffff")
+
+    def _icon_apply(self):
+        return qta.icon("fa5s.check", color="#ffffff")
+
+    def _icon_destroy(self):
+        return qta.icon("fa5s.trash", color="#ffffff")
+
+    def _icon_download(self):
+        return qta.icon("fa5s.download", color="#ffffff")
+
+    def _icon_setup(self):
+        return qta.icon("fa5s.tools", color="#ffffff")
+
+    def _icon_deploy(self):
+        return qta.icon("fa5s.rocket", color="#ffffff")
+
+    def _apply_run_page_icons(self) -> None:
+        # Page 5 buttons: icon + text
+        self.terraform_plan_button.setIcon(self._icon_plan())
+        self.terraform_apply_button.setIcon(self._icon_apply())
+        self.terraform_destroy_button.setIcon(self._icon_destroy())
+        self.download_tfstate_button.setIcon(self._icon_download())
+        self.test_ssh_button.setIcon(self._icon_setup())
+        self.deploy_ansible_button.setIcon(self._icon_deploy())
 
     def go_previous(self) -> None:
         index = max(0, self.pages.currentIndex() - 1)
@@ -963,7 +1025,9 @@ class LabWizardWindow(QMainWindow):
         inventory_path = self._write_libvirt_inventory_ini(successful)
         self.ansible_inventory_ini_path = inventory_path
 
-        self._show_inventory_ini_dialog(inventory_path)
+        if not self._show_inventory_ini_dialog(inventory_path):
+            return
+
         self._run_ansible_ping_dialog(inventory_path, successful)
 
         self.ssh_status_label.setText(f"Setup Status: ✓ Ready ({len(successful)} systems)")
@@ -1229,7 +1293,7 @@ class LabWizardWindow(QMainWindow):
         out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return out_path
 
-    def _show_inventory_ini_dialog(self, inventory_path: Path) -> None:
+    def _show_inventory_ini_dialog(self, inventory_path: Path) -> bool:
         dialog = QDialog(self)
         dialog.setWindowTitle("Inventory (inventory.ini)")
         dialog.resize(780, 460)
@@ -1246,14 +1310,32 @@ class LabWizardWindow(QMainWindow):
 
         layout.addWidget(text, 1)
 
-        ok = QPushButton("OK")
-        ok.clicked.connect(dialog.accept)
+        action_label = QLabel("Run Ansible Ping Test")
+        action_label.setStyleSheet("font-weight: 600;")
+
+        next_btn = QPushButton("Next")
+        next_btn.setIcon(self._icon_play())
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setIcon(self._icon_close())
+
+        accepted = {"ok": False}
+
+        def on_next() -> None:
+            accepted["ok"] = True
+            dialog.accept()
+
+        next_btn.clicked.connect(on_next)
+        cancel_btn.clicked.connect(dialog.reject)
+
         button_row = QHBoxLayout()
+        button_row.addWidget(action_label)
         button_row.addStretch(1)
-        button_row.addWidget(ok)
+        button_row.addWidget(next_btn)
+        button_row.addWidget(cancel_btn)
         layout.addLayout(button_row)
 
         dialog.exec()
+        return accepted["ok"]
 
     def _run_ansible_ping_dialog(self, inventory_path: Path, nodes: list[DiscoveredNode]) -> None:
         """Final setup stage: run `ansible -i inventory.ini -m ping <host>` for each host."""
