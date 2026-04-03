@@ -4,12 +4,18 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Iterable
 
+import json
+import subprocess
+
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
     QComboBox,
+    QDialog,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QGridLayout,
     QGroupBox,
@@ -27,6 +33,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStackedWidget,
     QTableWidget,
+    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -40,8 +47,17 @@ from .generators import (
 )
 from .models import AppState, NodeConfig, PlaybookAssignment
 from .playbook_scanner import PlaybookInfo, scan_playbooks
-from .runner import CommandRunner, build_command_queue
+from .runner import (
+    CommandRunner,
+    CommandSpec,
+    build_ansible_playbooks,
+    build_ssh_test,
+    build_terraform_apply,
+    build_terraform_init_plan,
+    check_mkisofs_available,
+)
 from .storage import generated_dir, list_profiles, load_profile, save_profile
+from .ip_discovery import DiscoveredNode, discover_vm_ips, discover_vm_ips_from_terraform
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -141,10 +157,19 @@ class LabWizardWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("K8s Terraform Lab Wizard")
         self.resize(1280, 840)
+        
+        # Apply KDE Plasma 6 Breeze styling
+        self._apply_breeze_stylesheet()
 
         self.scanned_playbooks: list[PlaybookInfo] = scan_playbooks(PLAYBOOKS_ROOT)
         self.state = self._default_state()
         self.runner: CommandRunner | None = None
+        self.ssh_connected = False
+        self.discovered_nodes: list[DiscoveredNode] = []
+        self.selected_nodes_for_ssh: list[str] = []
+
+        self.ansible_inventory_ini_path: Path | None = None
+        self.ansible_ready_nodes: list[DiscoveredNode] = []
 
         self.profile_combo = QComboBox()
         self.refresh_profiles()
@@ -169,7 +194,7 @@ class LabWizardWindow(QMainWindow):
         ]
 
         self.step_label = QLabel()
-        self.step_label.setStyleSheet("font-size: 18px; font-weight: 600;")
+        self.step_label.setFont(QFont("Noto Sans", 14, QFont.Bold))
 
         self.prev_button = QPushButton("Back")
         self.next_button = QPushButton("Next")
@@ -229,6 +254,8 @@ class LabWizardWindow(QMainWindow):
         self.network_mode_label = QLabel("NAT")
         self.network_name_edit = QLineEdit()
         self.network_cidr_edit = QLineEdit()
+        self.ubuntu_image_source_edit = QLineEdit()
+        self.libvirt_pool_path_edit = QLineEdit()
 
         basics_layout.addWidget(QLabel("Node Count"), 0, 0)
         basics_layout.addWidget(self.node_count_spin, 0, 1)
@@ -243,6 +270,10 @@ class LabWizardWindow(QMainWindow):
         basics_layout.addWidget(self.network_name_edit, 4, 1)
         basics_layout.addWidget(QLabel("Network CIDR"), 5, 0)
         basics_layout.addWidget(self.network_cidr_edit, 5, 1)
+        basics_layout.addWidget(QLabel("Ubuntu Image Source"), 6, 0)
+        basics_layout.addWidget(self.ubuntu_image_source_edit, 6, 1)
+        basics_layout.addWidget(QLabel("Libvirt Pool Path"), 7, 0)
+        basics_layout.addWidget(self.libvirt_pool_path_edit, 7, 1)
 
         self.node_table = NodeTable()
         layout.addWidget(basics)
@@ -322,14 +353,51 @@ class LabWizardWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
 
-        controls = QHBoxLayout()
-        self.write_config_button = QPushButton("Write Config Only")
-        self.run_button = QPushButton("Run Terraform + Ansible")
-        self.write_config_button.clicked.connect(self.write_config_only)
-        self.run_button.clicked.connect(self.run_pipeline)
-        controls.addWidget(self.write_config_button)
-        controls.addWidget(self.run_button)
-        controls.addStretch(1)
+        # Terraform controls
+        tf_controls = QHBoxLayout()
+        self.terraform_plan_button = QPushButton("Terraform Plan")
+        self.terraform_apply_button = QPushButton("Terraform Apply")
+        self.terraform_destroy_button = QPushButton("Terraform Destroy")
+        # Destroy button uses KDE destructive action color
+        self.terraform_destroy_button.setStyleSheet(
+            "QPushButton { background-color: #da4453; color: white; padding: 4px 8px; border-radius: 3px; }"
+            "QPushButton:hover { background-color: #c1384a; }"
+            "QPushButton:pressed { background-color: #a82a40; }"
+        )
+        self.download_tfstate_button = QPushButton("Download tfstate")
+        self.terraform_plan_button.clicked.connect(self.run_terraform_plan)
+        self.terraform_apply_button.clicked.connect(self.run_terraform_apply)
+        self.terraform_destroy_button.clicked.connect(self.run_terraform_destroy)
+        self.download_tfstate_button.clicked.connect(self.download_tfstate)
+        tf_controls.addWidget(QLabel("Terraform:"))
+        tf_controls.addWidget(self.terraform_plan_button)
+        tf_controls.addWidget(self.terraform_apply_button)
+        tf_controls.addWidget(self.terraform_destroy_button)
+        tf_controls.addWidget(self.download_tfstate_button)
+        tf_controls.addStretch(1)
+
+        # Ansible controls
+        ansible_controls = QHBoxLayout()
+        self.test_ssh_button = QPushButton("Setup Ansible")
+        self.test_ssh_button.setEnabled(False)  # Enabled after Terraform Apply discovers VMs
+        self.deploy_ansible_button = QPushButton("Deploy Selected Playbooks")
+        self.deploy_ansible_button.setEnabled(False)
+        self.test_ssh_button.clicked.connect(self.setup_ansible)
+        self.deploy_ansible_button.clicked.connect(self.deploy_ansible_playbooks)
+        ansible_controls.addWidget(QLabel("Ansible:"))
+        ansible_controls.addWidget(self.test_ssh_button)
+        ansible_controls.addWidget(self.deploy_ansible_button)
+        ansible_controls.addStretch(1)
+
+        # Playbook status list
+        status_group = QGroupBox("Playbook Deployment Status")
+        status_layout = QVBoxLayout(status_group)
+        self.playbook_status_list = QListWidget()
+        self.playbook_status_list.setMaximumHeight(120)
+        status_layout.addWidget(self.playbook_status_list)
+        self.ssh_status_label = QLabel("Setup Status: Not completed")
+        self.ssh_status_label.setFont(QFont("Noto Sans", 9))
+        status_layout.addWidget(self.ssh_status_label)
 
         self.run_summary = QLabel("No run started yet.")
         self.run_summary.setWordWrap(True)
@@ -348,7 +416,9 @@ class LabWizardWindow(QMainWindow):
         log_layout.addWidget(self.log_toggle, 0, Qt.AlignLeft)
         log_layout.addWidget(self.log_output, 1)
 
-        layout.addLayout(controls)
+        layout.addLayout(tf_controls)
+        layout.addLayout(ansible_controls)
+        layout.addWidget(status_group)
         layout.addWidget(self.run_summary)
         layout.addWidget(self.log_frame, 1)
         self.pages.addWidget(page)
@@ -388,6 +458,8 @@ class LabWizardWindow(QMainWindow):
         self.ssh_key_edit.setText(self.state.ssh_private_key)
         self.network_name_edit.setText(self.state.network_name)
         self.network_cidr_edit.setText(self.state.network_cidr)
+        self.ubuntu_image_source_edit.setText(self.state.ubuntu_image_source)
+        self.libvirt_pool_path_edit.setText(self.state.libvirt_pool_path)
         self._sync_playbook_checks()
         self._refresh_assignment_list()
         self._render_review()
@@ -420,6 +492,8 @@ class LabWizardWindow(QMainWindow):
             network_mode="nat",
             network_name=self.network_name_edit.text().strip() or "k8s-network",
             network_cidr=self.network_cidr_edit.text().strip() or "192.168.123.0/24",
+            ubuntu_image_source=self.ubuntu_image_source_edit.text().strip() or "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
+            libvirt_pool_path=self.libvirt_pool_path_edit.text().strip() or "/var/lib/libvirt/images-k8s",
             nodes=nodes,
             playbooks=assignments,
         )
@@ -548,6 +622,80 @@ class LabWizardWindow(QMainWindow):
         self.log_output.setVisible(checked)
         self.log_toggle.setText("Hide Logs" if checked else "Show Logs")
 
+    def _apply_breeze_stylesheet(self) -> None:
+        """Apply KDE Plasma 6 Breeze-inspired stylesheet."""
+        stylesheet = """
+            QMainWindow {
+                background-color: #eff0f1;
+                color: #31363b;
+            }
+            QGroupBox {
+                color: #31363b;
+                border: 1px solid #bdc3c7;
+                border-radius: 3px;
+                margin-top: 8px;
+                padding-top: 8px;
+                font-weight: 500;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 3px 0 3px;
+            }
+            QPushButton {
+                background-color: #e0e1e2;
+                color: #31363b;
+                border: 1px solid #bdc3c7;
+                border-radius: 3px;
+                padding: 4px 12px;
+                font-weight: 500;
+            }
+            QPushButton:hover {
+                background-color: #d0d1d2;
+            }
+            QPushButton:pressed {
+                background-color: #c0c1c2;
+            }
+            QPushButton:disabled {
+                color: #9b9c9e;
+                background-color: #f0f1f2;
+            }
+            QLineEdit, QPlainTextEdit, QSpinBox, QComboBox {
+                background-color: #ffffff;
+                color: #31363b;
+                border: 1px solid #bdc3c7;
+                border-radius: 3px;
+                padding: 4px 6px;
+                selection-background-color: #3daee9;
+                selection-color: #ffffff;
+            }
+            QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus {
+                border: 2px solid #3daee9;
+                padding: 3px 5px;
+            }
+            QListWidget, QTableWidget {
+                background-color: #ffffff;
+                alternate-background-color: #f7f8fa;
+                color: #31363b;
+                border: 1px solid #bdc3c7;
+                border-radius: 3px;
+            }
+            QListWidget::item:selected, QTableWidget::item:selected {
+                background-color: #3daee9;
+                color: #ffffff;
+            }
+            QLabel {
+                color: #31363b;
+            }
+            QHeaderView::section {
+                background-color: #e0e1e2;
+                color: #31363b;
+                padding: 4px 6px;
+                border: 1px solid #bdc3c7;
+            }
+        """
+        self.setStyleSheet(stylesheet)
+
     def go_previous(self) -> None:
         index = max(0, self.pages.currentIndex() - 1)
         self.pages.setCurrentIndex(index)
@@ -619,9 +767,639 @@ class LabWizardWindow(QMainWindow):
         else:
             self.run_summary.setText(self.run_summary.text() + "\n\nRun failed. Check logs.")
 
+    def _discover_vm_ips(self) -> bool:
+        """Discover VM IPs when Setup Ansible is clicked.
+
+        Returns:
+            True if VMs were discovered, False otherwise.
+        """
+
+        self.log_output.appendPlainText("")
+        self.log_output.appendPlainText("Discovering VM IP addresses...")
+
+        # Try virsh discovery first
+        self.discovered_nodes = discover_vm_ips(self.state.network_name)
+
+        # Fallback to tfstate if virsh discovery failed
+        if not self.discovered_nodes:
+            tfstate_path = REPO_ROOT / "terraform.tfstate"
+            self.discovered_nodes = discover_vm_ips_from_terraform(tfstate_path)
+
+        if self.discovered_nodes:
+            self.log_output.appendPlainText(f"✓ Discovered {len(self.discovered_nodes)} VMs:")
+            for node in self.discovered_nodes:
+                self.log_output.appendPlainText(f"  - {node.name}: {node.ip_address}")
+            return True
+
+        self.log_output.appendPlainText(
+            "✗ Could not discover VM IPs. Verify VMs are running and have IP addresses."
+        )
+        return False
+
+    def run_terraform_plan(self) -> None:
+        if not check_mkisofs_available():
+            QMessageBox.critical(
+                self,
+                "Missing Dependency",
+                "mkisofs is not available in your PATH. \n\n"
+                "Please install it using: pacman -S cdrtools\n\n"
+                "Then restart the application."
+            )
+            return
+        
+        try:
+            self._capture_state_from_widgets()
+            tfvars_path, _ = write_tfvars(REPO_ROOT, self.state)
+        except Exception as exc:
+            QMessageBox.critical(self, "Config Error", str(exc))
+            return
+        
+        commands = build_terraform_init_plan(REPO_ROOT)
+        self.log_output.clear()
+        self.run_summary.setText(
+            f"Running Terraform Plan.\nterraform.tfvars.json: {tfvars_path}"
+        )
+        self.pages.setCurrentIndex(4)
+        self._update_nav()
+        self.runner = CommandRunner(commands, [])
+        self.runner.command_started.connect(lambda command: self.log_output.appendPlainText(f"$ {command}"))
+        self.runner.log_line.connect(self.log_output.appendPlainText)
+        self.runner.all_finished.connect(self._handle_run_complete)
+        self.runner.start()
+
+    def run_terraform_apply(self) -> None:
+        if not check_mkisofs_available():
+            QMessageBox.critical(
+                self,
+                "Missing Dependency",
+                "mkisofs is not available in your PATH. \n\n"
+                "Please install it using: pacman -S cdrtools\n\n"
+                "Then restart the application."
+            )
+            return
+        
+        commands = build_terraform_apply(REPO_ROOT)
+        self.log_output.clear()
+        self.run_summary.setText("Running Terraform Apply.")
+        self.pages.setCurrentIndex(4)
+        self._update_nav()
+        self.test_ssh_button.setEnabled(False)  # Disable until IPs are discovered
+        self.runner = CommandRunner(commands, [])
+        self.runner.command_started.connect(lambda command: self.log_output.appendPlainText(f"$ {command}"))
+        self.runner.log_line.connect(self.log_output.appendPlainText)
+        self.runner.all_finished.connect(self._handle_terraform_apply_complete)
+        self.runner.start()
+
+    def _handle_terraform_apply_complete(self, success: bool) -> None:
+        if success:
+            self.run_summary.setText(self.run_summary.text() + "\n\nTerraform Apply completed successfully.")
+            self.test_ssh_button.setEnabled(True)  # Enable Setup Ansible button
+        else:
+            self.run_summary.setText(self.run_summary.text() + "\n\nTerraform Apply failed. Check logs.")
+
+    def setup_ansible(self) -> None:
+        """Setup Ansible by discovering running VMs, validating QEMU guest agent, and generating inventory.ini."""
+
+        self.log_output.clear()
+        self.run_summary.setText("Discovering current systems...")
+
+        if not self._discover_vm_ips():
+            QMessageBox.warning(
+                self,
+                "No VMs Found",
+                "Could not discover any VMs. Make sure:\n- Terraform Apply has completed\n- VMs are running\n- VMs have IP addresses assigned",
+            )
+            return
+
+        if not self._show_current_systems_dialog(self.discovered_nodes):
+            return
+
+        test_results = self._run_guest_agent_tests_dialog(self.discovered_nodes)
+        if test_results is None:
+            return
+
+        successful = [node for node in self.discovered_nodes if test_results.get(node.name, False)]
+        if not successful:
+            QMessageBox.warning(
+                self,
+                "No Successful Systems",
+                "None of the systems passed the guest-agent checks. Fix the VM guest agent and retry.",
+            )
+            self.ssh_status_label.setText("Setup Status: ✗ No systems passed")
+            self.ssh_status_label.setStyleSheet("color: #da4453; font-weight: bold;")
+            self.deploy_ansible_button.setEnabled(False)
+            self.ansible_ready_nodes = []
+            self.ansible_inventory_ini_path = None
+            return
+
+        self.ansible_ready_nodes = successful
+        inventory_path = self._write_libvirt_inventory_ini(successful)
+        self.ansible_inventory_ini_path = inventory_path
+
+        self._show_inventory_ini_dialog(inventory_path)
+        self._run_ansible_ping_dialog(inventory_path, successful)
+
+        self.ssh_status_label.setText(f"Setup Status: ✓ Ready ({len(successful)} systems)")
+        self.ssh_status_label.setStyleSheet("color: #27ae60; font-weight: bold;")
+        self.deploy_ansible_button.setEnabled(True)
+        self.run_summary.setText("Setup Ansible completed. You can now deploy playbooks.")
+
+    def _show_current_systems_dialog(self, nodes: list[DiscoveredNode]) -> bool:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Current systems")
+        dialog.resize(520, 320)
+
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Discovered running systems (from libvirt):"))
+
+        table = QTableWidget(0, 3)
+        table.setHorizontalHeaderLabels(["ID", "Name", "IP"]) 
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SingleSelection)
+
+        for node in nodes:
+            row = table.rowCount()
+            table.insertRow(row)
+            table.setItem(row, 0, QTableWidgetItem(str(getattr(node, "vm_id", ""))))
+            table.setItem(row, 1, QTableWidgetItem(node.name))
+            table.setItem(row, 2, QTableWidgetItem(node.ip_address))
+
+        layout.addWidget(table, 1)
+
+        buttons = QHBoxLayout()
+        next_button = QPushButton("Next")
+        cancel_button = QPushButton("Cancel")
+        buttons.addStretch(1)
+        buttons.addWidget(next_button)
+        buttons.addWidget(cancel_button)
+        layout.addLayout(buttons)
+
+        accepted = {"ok": False}
+
+        def on_next() -> None:
+            accepted["ok"] = True
+            dialog.accept()
+
+        next_button.clicked.connect(on_next)
+        cancel_button.clicked.connect(dialog.reject)
+
+        dialog.exec()
+        return accepted["ok"]
+
+    def _virsh_qemu_agent(self, vm_name: str, execute: str) -> dict | None:
+        payload = json.dumps({"execute": execute})
+        try:
+            result = subprocess.run(
+                [
+                    "virsh",
+                    "-c",
+                    "qemu:///system",
+                    "qemu-agent-command",
+                    vm_name,
+                    payload,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            return None
+
+        if result.returncode != 0:
+            return None
+
+        try:
+            data = json.loads(result.stdout.strip() or "{}")
+        except json.JSONDecodeError:
+            return None
+
+        if not isinstance(data, dict):
+            return None
+        return data
+
+    def _guest_info_fields(self, guest_info_payload: dict | None) -> list[tuple[str, str]]:
+        if not guest_info_payload or "return" not in guest_info_payload:
+            return [("status", "failed")]
+
+        ret = guest_info_payload.get("return", {})
+        version = str(ret.get("version", ""))
+        supported = ret.get("supported_commands", [])
+
+        enabled_names: list[str] = []
+        disabled_names: list[str] = []
+        if isinstance(supported, list):
+            for item in supported:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name", ""))
+                if not name:
+                    continue
+                if item.get("enabled") is True:
+                    enabled_names.append(name)
+                else:
+                    disabled_names.append(name)
+
+        return [
+            ("status", "ok"),
+            ("version", version),
+            ("enabled commands", ", ".join(sorted(enabled_names)) or "(none)"),
+            ("disabled commands", ", ".join(sorted(disabled_names)) or "(none)"),
+        ]
+
+    def _osinfo_fields(self, osinfo_payload: dict | None) -> list[tuple[str, str]]:
+        if not osinfo_payload or "return" not in osinfo_payload:
+            return [("status", "failed")]
+        ret = osinfo_payload.get("return", {})
+        if not isinstance(ret, dict):
+            return [("status", "failed")]
+
+        fields: list[tuple[str, str]] = [("status", "ok")]
+        for key in sorted(ret.keys()):
+            fields.append((str(key), str(ret.get(key, ""))))
+        return fields
+
+    def _run_guest_agent_tests_dialog(self, nodes: list[DiscoveredNode]) -> dict[str, bool] | None:
+        """Run guest-agent tests and show UI with tick/cross + key/value details.
+
+        Returns:
+            Mapping vm_name -> success, or None if user cancelled.
+        """
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Guest agent checks")
+        dialog.resize(980, 520)
+
+        root = QVBoxLayout(dialog)
+        root.addWidget(QLabel("Running guest-agent checks (guest-info + guest-get-osinfo)"))
+
+        content = QHBoxLayout()
+
+        table = QTableWidget(0, 4)
+        table.setHorizontalHeaderLabels(["Name", "IP", "guest-info", "guest-get-osinfo"]) 
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SingleSelection)
+
+        details_box = QVBoxLayout()
+        guest_info_group = QGroupBox("guest-info")
+        guest_info_form = QFormLayout(guest_info_group)
+        osinfo_group = QGroupBox("guest-get-osinfo")
+        osinfo_form = QFormLayout(osinfo_group)
+        details_box.addWidget(guest_info_group)
+        details_box.addWidget(osinfo_group)
+        details_box.addStretch(1)
+
+        content.addWidget(table, 3)
+        right = QWidget()
+        right.setLayout(details_box)
+        content.addWidget(right, 4)
+        root.addLayout(content, 1)
+
+        buttons = QHBoxLayout()
+        retry_button = QPushButton("Retry")
+        next_button = QPushButton("Next")
+        cancel_button = QPushButton("Cancel")
+        buttons.addWidget(retry_button)
+        buttons.addStretch(1)
+        buttons.addWidget(next_button)
+        buttons.addWidget(cancel_button)
+        root.addLayout(buttons)
+
+        results: dict[str, dict[str, object]] = {}
+        success_map: dict[str, bool] = {}
+
+        def set_form(form: QFormLayout, fields: list[tuple[str, str]]) -> None:
+            while form.rowCount() > 0:
+                form.removeRow(0)
+            for key, value in fields:
+                key_label = QLabel(f"{key}:")
+                value_label = QLabel(value)
+                value_label.setWordWrap(True)
+                form.addRow(key_label, value_label)
+
+        def run_tests() -> None:
+            table.setRowCount(0)
+            results.clear()
+            success_map.clear()
+
+            for node in nodes:
+                guest_info = self._virsh_qemu_agent(node.name, "guest-info")
+                osinfo = self._virsh_qemu_agent(node.name, "guest-get-osinfo")
+
+                guest_ok = bool(guest_info and isinstance(guest_info, dict) and "return" in guest_info)
+                os_ok = bool(osinfo and isinstance(osinfo, dict) and "return" in osinfo)
+
+                overall_ok = guest_ok and os_ok
+                success_map[node.name] = overall_ok
+
+                results[node.name] = {
+                    "guest_info": guest_info,
+                    "osinfo": osinfo,
+                }
+
+                tick = "✓"
+                cross = "✗"
+
+                row = table.rowCount()
+                table.insertRow(row)
+                table.setItem(row, 0, QTableWidgetItem(node.name))
+                table.setItem(row, 1, QTableWidgetItem(node.ip_address))
+                guest_item = QTableWidgetItem(tick if guest_ok else cross)
+                os_item = QTableWidgetItem(tick if os_ok else cross)
+
+                good_brush = QBrush(QColor("#27ae60"))
+                bad_brush = QBrush(QColor("#da4453"))
+                guest_item.setForeground(good_brush if guest_ok else bad_brush)
+                os_item.setForeground(good_brush if os_ok else bad_brush)
+
+                table.setItem(row, 2, guest_item)
+                table.setItem(row, 3, os_item)
+
+            if table.rowCount() > 0:
+                table.selectRow(0)
+
+        def on_row_changed() -> None:
+            row = table.currentRow()
+            if row < 0:
+                return
+            name_item = table.item(row, 0)
+            if name_item is None:
+                return
+            name = name_item.text()
+            payloads = results.get(name, {})
+
+            set_form(guest_info_form, self._guest_info_fields(payloads.get("guest_info")))
+            set_form(osinfo_form, self._osinfo_fields(payloads.get("osinfo")))
+
+        table.currentCellChanged.connect(lambda *_: on_row_changed())
+        retry_button.clicked.connect(run_tests)
+
+        accepted = {"ok": False}
+
+        def on_next() -> None:
+            accepted["ok"] = True
+            dialog.accept()
+
+        next_button.clicked.connect(on_next)
+        cancel_button.clicked.connect(dialog.reject)
+
+        run_tests()
+        dialog.exec()
+        if not accepted["ok"]:
+            return None
+        return success_map
+
+    def _write_libvirt_inventory_ini(self, nodes: list[DiscoveredNode]) -> Path:
+        out_path = generated_dir(APP_ROOT) / "inventory.ini"
+        lines = ["[build]"]
+        for node in nodes:
+            lines.append(
+                f"{node.name} ansible_connection=community.libvirt.libvirt_qemu ansible_libvirt_uri=qemu:///system"
+            )
+        out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return out_path
+
+    def _show_inventory_ini_dialog(self, inventory_path: Path) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Inventory (inventory.ini)")
+        dialog.resize(780, 460)
+
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("This inventory.ini will be used by the app for future Ansible runs:"))
+
+        text = QPlainTextEdit()
+        text.setReadOnly(True)
+        try:
+            text.setPlainText(inventory_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            text.setPlainText(f"Failed to read inventory.ini: {exc}")
+
+        layout.addWidget(text, 1)
+
+        ok = QPushButton("OK")
+        ok.clicked.connect(dialog.accept)
+        button_row = QHBoxLayout()
+        button_row.addStretch(1)
+        button_row.addWidget(ok)
+        layout.addLayout(button_row)
+
+        dialog.exec()
+
+    def _run_ansible_ping_dialog(self, inventory_path: Path, nodes: list[DiscoveredNode]) -> None:
+        """Final setup stage: run `ansible -i inventory.ini -m ping <host>` for each host."""
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Ansible connectivity checks")
+        dialog.resize(780, 420)
+
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Running Ansible ping checks for each discovered system."))
+
+        example_label = QLabel(
+            f"Command you can run in a terminal for a single host:\n"
+            f"ansible -i {inventory_path} -m ping <vm name>"
+        )
+        example_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        example_label.setWordWrap(True)
+        layout.addWidget(example_label)
+
+        table = QTableWidget(0, 3)
+        table.setHorizontalHeaderLabels(["Name", "IP", "Ping"]) 
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        layout.addWidget(table, 1)
+
+        output = QPlainTextEdit()
+        output.setReadOnly(True)
+        output.setMaximumHeight(120)
+        layout.addWidget(output)
+
+        def run_ping_checks() -> None:
+            table.setRowCount(0)
+            output.clear()
+            tick = "✓"
+            cross = "✗"
+
+            for node in nodes:
+                cmd = ["ansible", "-i", str(inventory_path), "-m", "ping", node.name]
+                output.appendPlainText(f"$ {' '.join(cmd)}")
+
+                try:
+                    result = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                    )
+                except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
+                    rc = 1
+                    stdout = ""
+                    stderr = str(exc)
+                else:
+                    rc = result.returncode
+                    stdout = result.stdout
+                    stderr = result.stderr
+
+                ok = rc == 0 and ("SUCCESS" in stdout or "SUCCESS" in stderr or "pong" in stdout)
+
+                row = table.rowCount()
+                table.insertRow(row)
+                table.setItem(row, 0, QTableWidgetItem(node.name))
+                table.setItem(row, 1, QTableWidgetItem(node.ip_address))
+                ping_item = QTableWidgetItem(tick if ok else cross)
+                ping_item.setForeground(QBrush(QColor("#27ae60")) if ok else QBrush(QColor("#da4453")))
+                table.setItem(row, 2, ping_item)
+
+                if stdout.strip():
+                    output.appendPlainText(stdout.rstrip())
+                if stderr.strip():
+                    output.appendPlainText(stderr.rstrip())
+                output.appendPlainText("")
+
+        run_ping_checks()
+
+        ok_button = QPushButton("OK")
+        ok_button.clicked.connect(dialog.accept)
+        button_row = QHBoxLayout()
+        button_row.addStretch(1)
+        button_row.addWidget(ok_button)
+        layout.addLayout(button_row)
+
+        dialog.exec()
+
+    def deploy_ansible_playbooks(self) -> None:
+        if self.ansible_inventory_ini_path is None:
+            QMessageBox.warning(self, "Ansible Not Set Up", "Please run Setup Ansible first.")
+            return
+
+        try:
+            self._capture_state_from_widgets()
+            _, _ = write_tfvars(REPO_ROOT, self.state)
+            inventory_path = self.ansible_inventory_ini_path
+            commands = build_ansible_playbooks(REPO_ROOT, inventory_path, self.state, use_ssh=False)
+        except Exception as exc:
+            QMessageBox.critical(self, "Config Error", str(exc))
+            return
+
+        if not commands:
+            QMessageBox.information(self, "No Playbooks", "No playbooks are enabled for deployment.")
+            return
+
+        # Populate playbook status list
+        self.playbook_status_list.clear()
+        enabled = [pb for pb in self.state.playbooks if pb.enabled]
+        for assignment in enabled:
+            item = QListWidgetItem(f"⏳ {assignment.playbook_path}")
+            self.playbook_status_list.addItem(item)
+
+        self.log_output.clear()
+        self.run_summary.setText(f"Deploying {len(enabled)} playbooks...")
+        self.pages.setCurrentIndex(4)
+        self._update_nav()
+        self.runner = CommandRunner(commands, [])
+        self.runner.command_started.connect(lambda command: self.log_output.appendPlainText(f"$ {command}"))
+        self.runner.log_line.connect(self.log_output.appendPlainText)
+        self.runner.all_finished.connect(self._handle_ansible_deploy_complete)
+        self.runner.start()
+
+    def _handle_ansible_deploy_complete(self, success: bool) -> None:
+        if success:
+            self.run_summary.setText(self.run_summary.text() + "\n\nAll playbooks deployed successfully!")
+            # Update status icons to green
+            for i in range(self.playbook_status_list.count()):
+                item = self.playbook_status_list.item(i)
+                text = item.text().replace("⏳", "✓").replace("⚠️", "✓").replace("✗", "✓")
+                item.setText(text)
+        else:
+            self.run_summary.setText(self.run_summary.text() + "\n\nSome playbooks failed. Check logs.")
+
+    def run_terraform_destroy(self) -> None:
+        reply = QMessageBox.warning(
+            self,
+            "Confirm Terraform Destroy",
+            "Are you sure you want to destroy all infrastructure?\n\n"
+            "This will delete all VMs and resources created by Terraform.\n\n"
+            "This action cannot be undone.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        # Second confirmation
+        reply = QMessageBox.warning(
+            self,
+            "Final Confirmation",
+            "Type 'destroy' below to confirm deletion:\n",
+            QMessageBox.Ok | QMessageBox.Cancel,
+            QMessageBox.Cancel
+        )
+        if reply != QMessageBox.Ok:
+            return
+
+        commands = [
+            CommandSpec(
+                program="terraform",
+                arguments=[f"-chdir={REPO_ROOT}", "destroy", "-auto-approve", "-var-file=terraform.tfvars.json"],
+                workdir=REPO_ROOT,
+            )
+        ]
+        self.log_output.clear()
+        self.run_summary.setText("Destroying infrastructure...")
+        self.pages.setCurrentIndex(4)
+        self._update_nav()
+        self.runner = CommandRunner(commands, [])
+        self.runner.command_started.connect(lambda command: self.log_output.appendPlainText(f"$ {command}"))
+        self.runner.log_line.connect(self.log_output.appendPlainText)
+        self.runner.all_finished.connect(self._handle_destroy_complete)
+        self.runner.start()
+
+    def _handle_destroy_complete(self, success: bool) -> None:
+        if success:
+            self.run_summary.setText(self.run_summary.text() + "\n\nInfrastructure destroyed successfully.")
+            self.ssh_connected = False
+            self.ansible_inventory_ini_path = None
+            self.ansible_ready_nodes = []
+            self.ssh_status_label.setText("Setup Status: Not completed")
+            self.ssh_status_label.setStyleSheet("color: #9b9c9e;")
+            self.deploy_ansible_button.setEnabled(False)
+        else:
+            self.run_summary.setText(self.run_summary.text() + "\n\nDestroy failed. Check logs.")
+
+    def download_tfstate(self) -> None:
+        tfstate_path = REPO_ROOT / "terraform.tfstate"
+        if not tfstate_path.exists():
+            QMessageBox.warning(self, "File Not Found", "terraform.tfstate not found. Have you run Terraform Apply?")
+            return
+
+        save_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save terraform.tfstate",
+            "terraform.tfstate",
+            "Terraform State Files (*.tfstate)"
+        )
+        if not save_path:
+            return
+
+        try:
+            import shutil
+            shutil.copy(str(tfstate_path), save_path)
+            QMessageBox.information(self, "Success", f"terraform.tfstate downloaded to:\n{save_path}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Download Error", f"Failed to download tfstate:\n{str(exc)}")
+
 
 def main() -> int:
     application = QApplication([])
+    # Try to use KDE Plasma 6 Breeze style if available
+    try:
+        application.setStyle("org.kde.breeze")
+    except Exception:
+        # Fallback to Fusion if Breeze is not available
+        application.setStyle("Fusion")
     window = LabWizardWindow()
     window.show()
     return application.exec()

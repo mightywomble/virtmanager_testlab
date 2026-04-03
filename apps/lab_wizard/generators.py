@@ -59,6 +59,8 @@ def materialize_config(state: AppState) -> MaterializedConfig:
     tfvars: dict[str, object] = {
         "network_name": state.network_name,
         "network_cidr": state.network_cidr,
+        "ubuntu_image_source": state.ubuntu_image_source,
+        "libvirt_pool_path": state.libvirt_pool_path,
         "k8s_nodes": {},
     }
 
