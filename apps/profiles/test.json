@@ -1,0 +1,50 @@
+{
+  "ssh_user": "david",
+  "ssh_private_key": "/home/david/.ssh/id_rsa",
+  "network_mode": "nat",
+  "network_name": "k8s-network",
+  "network_cidr": "192.168.123.0/24",
+  "ubuntu_image_source": "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
+  "libvirt_pool_path": "/var/lib/libvirt/images-k8s",
+  "nodes": [
+    {
+      "name": "k8smaster",
+      "role": "master",
+      "cpu": 2,
+      "ram_mb": 4096,
+      "disk_gb": 80,
+      "extra_groups": []
+    },
+    {
+      "name": "k8snode1",
+      "role": "worker",
+      "cpu": 2,
+      "ram_mb": 4096,
+      "disk_gb": 80,
+      "extra_groups": []
+    },
+    {
+      "name": "k8snode2",
+      "role": "worker",
+      "cpu": 2,
+      "ram_mb": 4096,
+      "disk_gb": 80,
+      "extra_groups": []
+    },
+    {
+      "name": "rancher",
+      "role": "rancher",
+      "cpu": 4,
+      "ram_mb": 8192,
+      "disk_gb": 120,
+      "extra_groups": []
+    }
+  ],
+  "playbooks": [
+    {
+      "playbook_path": "playbooks/rancher/docker.yml",
+      "enabled": true,
+      "targets": []
+    }
+  ]
+}

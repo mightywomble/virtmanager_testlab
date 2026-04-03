@@ -1,0 +1,14 @@
+- name: Simple test over QEMU Guest Agent (no SSH)
+  hosts: rancher
+  gather_facts: false
+  tasks:
+    - name: Ping (requires python in guest)
+      ansible.builtin.ping:
+
+    - name: Run a simple command
+      ansible.builtin.command: uname -a
+      register: uname_out
+
+    - name: Show output
+      ansible.builtin.debug:
+        var: uname_out.stdout

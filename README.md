@@ -1,5 +1,15 @@
 # Kubernetes Cluster on QEMU/KVM with Terraform
 
+## Version history
+
+### 2026-04-03
+- Lab Wizard: AppImage packaging notes and writable profile storage (XDG dirs) for read-only bundle mounts.
+- Lab Wizard: Added a Preflight screen (required tool + libvirt connectivity checks, plus host resources and network discovery)
+- Lab Wizard: Added configurable Terraform/Playbooks root paths
+- Lab Wizard: Replaced SSH test with Setup Ansible (libvirt connection plugin inventory + guest agent checks + ping validation)
+- Lab Wizard: Improved Deploy Ansible to work with playbooks that use `hosts:` groups while still honoring UI `--limit`
+- Lab Wizard: Dark, card-based UI theme with icons and improved readability (monospace logs/review/inventory, colored statuses)
+
 This Terraform configuration creates 4 Ubuntu 24.04 virtual machines on QEMU/KVM using libvirt.
 The virtual machines boot from the Ubuntu cloud image and are configured on first boot with cloud-init.
 
@@ -88,13 +98,92 @@ After Terraform Apply completes, use the app’s **Setup Ansible** button to gen
 - `PyYAML>=6.0`
 - `qtawesome>=1.3.1` (icons)
 
-### Version history (Lab Wizard)
-- 2026-04-03
-  - Added a Preflight screen (required tool + libvirt connectivity checks, plus host resources and network discovery)
-  - Added configurable Terraform/Playbooks root paths
-  - Replaced SSH test with Setup Ansible (libvirt connection plugin inventory + guest agent checks + ping validation)
-  - Improved Deploy Ansible to work with playbooks that use `hosts:` groups while still honoring UI `--limit`
-  - Dark, card-based UI theme with icons and improved readability (monospace logs/review/inventory, colored statuses)
+### AppImage build (TestLab)
+
+The Lab Wizard can be packaged into an AppImage for easy distribution on Linux. The build output is placed in `appimage/`.
+
+Notes:
+- AppImages mount the application bundle read-only at runtime. The app stores user profiles and generated output under XDG directories:
+  - Profiles: `~/.local/share/TestLab/profiles` (or `$XDG_DATA_HOME/TestLab/profiles`)
+  - Generated output: `~/.local/state/TestLab/.generated` (or `$XDG_STATE_HOME/TestLab/.generated`)
+- Build on a reasonably old Linux baseline if you want better compatibility across distros (glibc matters).
+
+#### Dependencies
+- Python 3 + `venv`
+- `apps/requirements.txt`
+- `pyinstaller`
+- `curl`
+- `rsvg-convert` (from `librsvg`) to convert `apps/testlab.svg` into a PNG icon
+
+#### Build steps (bash)
+
+From the repo root:
+
+```bash
+# 1) Prepare venv for the apps
+python3 -m venv apps/.venv
+source apps/.venv/bin/activate
+pip install --upgrade pip wheel
+pip install -r apps/requirements.txt
+pip install pyinstaller
+
+# 2) Build a one-folder bundle (recommended over one-file)
+rm -rf appimage/pyinstaller-dist appimage/pyinstaller-build appimage/pyinstaller-spec
+apps/.venv/bin/pyinstaller \
+  --noconfirm --clean --windowed --onedir \
+  --name TestLab \
+  --distpath appimage/pyinstaller-dist \
+  --workpath appimage/pyinstaller-build \
+  --specpath appimage/pyinstaller-spec \
+  apps/main.py
+
+# 3) Create an AppDir
+rm -rf appimage/TestLab.AppDir
+mkdir -p appimage/TestLab.AppDir/usr/bin \
+         appimage/TestLab.AppDir/usr/share/applications \
+         appimage/TestLab.AppDir/usr/share/icons/hicolor/scalable/apps \
+         appimage/TestLab.AppDir/usr/share/icons/hicolor/256x256/apps
+
+cp -a appimage/pyinstaller-dist/TestLab appimage/TestLab.AppDir/usr/bin/
+
+# Desktop entry (use relative Exec/Icon for AppImage)
+cat > appimage/TestLab.AppDir/usr/share/applications/TestLab.desktop <<'EOF'
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=TestLab
+Comment=Launch the K8s Terraform lab wizard
+Exec=TestLab
+Icon=testlab
+Terminal=false
+Categories=Development;System;
+StartupNotify=true
+EOF
+cp appimage/TestLab.AppDir/usr/share/applications/TestLab.desktop appimage/TestLab.AppDir/
+
+# Icon
+cp -a apps/testlab.svg appimage/TestLab.AppDir/usr/share/icons/hicolor/scalable/apps/testlab.svg
+rsvg-convert -w 256 -h 256 -o appimage/TestLab.AppDir/usr/share/icons/hicolor/256x256/apps/testlab.png apps/testlab.svg
+cp appimage/TestLab.AppDir/usr/share/icons/hicolor/256x256/apps/testlab.png appimage/TestLab.AppDir/
+
+# AppRun launcher
+cat > appimage/TestLab.AppDir/AppRun <<'EOF'
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/bin/TestLab/TestLab" "$@"
+EOF
+chmod +x appimage/TestLab.AppDir/AppRun
+
+# 4) Download appimagetool and build the AppImage
+mkdir -p appimage
+curl -L -o appimage/appimagetool.AppImage \
+  https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+chmod +x appimage/appimagetool.AppImage
+
+ARCH=x86_64 appimage/appimagetool.AppImage \
+  appimage/TestLab.AppDir \
+  appimage/TestLab-x86_64.AppImage
+```
 
 ## Desktop Launcher
 
