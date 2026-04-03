@@ -7,6 +7,8 @@ apps/.generated/
 
 # AppImage build output (local)
 appimage/
+!appimage/
+!appimage/TestLab-x86_64.AppImage
 
 .terraform/
 terraform.tfstate
