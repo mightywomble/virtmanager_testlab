@@ -8,7 +8,7 @@ import json
 import subprocess
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtGui import QBrush, QColor, QFont, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
@@ -157,9 +157,9 @@ class LabWizardWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("K8s Terraform Lab Wizard")
         self.resize(1280, 840)
-        
-        # Apply KDE Plasma 6 Breeze styling
-        self._apply_breeze_stylesheet()
+
+        # Apply dark, card-based styling (Termix-inspired)
+        self._apply_dark_theme()
 
         self.scanned_playbooks: list[PlaybookInfo] = scan_playbooks(PLAYBOOKS_ROOT)
         self.state = self._default_state()
@@ -622,78 +622,145 @@ class LabWizardWindow(QMainWindow):
         self.log_output.setVisible(checked)
         self.log_toggle.setText("Hide Logs" if checked else "Show Logs")
 
-    def _apply_breeze_stylesheet(self) -> None:
-        """Apply KDE Plasma 6 Breeze-inspired stylesheet."""
+    def _apply_dark_theme(self) -> None:
+        """Apply a dark, card-based theme with high contrast (white-on-black).
+
+        Uses a QPalette baseline so dialogs inherit correct colors, then a stylesheet
+        for the Termix-like look.
+        """
+
+        app = QApplication.instance()
+        if app is not None:
+            palette = QPalette()
+
+            # Base colors
+            window = QColor("#000000")
+            card = QColor("#0b0b0b")
+            border = QColor("#1f1f1f")
+            text = QColor("#ffffff")
+            muted = QColor("#cfcfcf")
+            highlight = QColor("#3daee9")
+            highlighted_text = QColor("#000000")
+
+            palette.setColor(QPalette.Window, window)
+            palette.setColor(QPalette.WindowText, text)
+            palette.setColor(QPalette.Base, window)
+            palette.setColor(QPalette.AlternateBase, card)
+            palette.setColor(QPalette.Text, text)
+            palette.setColor(QPalette.PlaceholderText, muted)
+            palette.setColor(QPalette.Button, card)
+            palette.setColor(QPalette.ButtonText, text)
+            palette.setColor(QPalette.ToolTipBase, card)
+            palette.setColor(QPalette.ToolTipText, text)
+            palette.setColor(QPalette.Highlight, highlight)
+            palette.setColor(QPalette.HighlightedText, highlighted_text)
+
+            app.setPalette(palette)
+
+        # Styling layer
+        # Note: keep backgrounds mostly black; cards get a slight lift.
         stylesheet = """
-            QMainWindow {
-                background-color: #eff0f1;
-                color: #31363b;
+            * {
+                font-family: Inter, "Noto Sans", "DejaVu Sans";
+                font-size: 11pt;
             }
+
+            QMainWindow, QWidget, QDialog, QMessageBox {
+                background-color: #000000;
+                color: #ffffff;
+            }
+
+            QLabel {
+                color: #ffffff;
+            }
+
             QGroupBox {
-                color: #31363b;
-                border: 1px solid #bdc3c7;
-                border-radius: 3px;
-                margin-top: 8px;
-                padding-top: 8px;
-                font-weight: 500;
+                background-color: #0b0b0b;
+                border: 1px solid #1f1f1f;
+                border-radius: 12px;
+                margin-top: 10px;
+                padding: 10px;
             }
             QGroupBox::title {
                 subcontrol-origin: margin;
                 left: 10px;
-                padding: 0 3px 0 3px;
+                padding: 0 6px 0 6px;
+                color: #ffffff;
+                font-weight: 600;
             }
-            QPushButton {
-                background-color: #e0e1e2;
-                color: #31363b;
-                border: 1px solid #bdc3c7;
-                border-radius: 3px;
-                padding: 4px 12px;
-                font-weight: 500;
-            }
-            QPushButton:hover {
-                background-color: #d0d1d2;
-            }
-            QPushButton:pressed {
-                background-color: #c0c1c2;
-            }
-            QPushButton:disabled {
-                color: #9b9c9e;
-                background-color: #f0f1f2;
-            }
+
             QLineEdit, QPlainTextEdit, QSpinBox, QComboBox {
-                background-color: #ffffff;
-                color: #31363b;
-                border: 1px solid #bdc3c7;
-                border-radius: 3px;
-                padding: 4px 6px;
+                background-color: #000000;
+                color: #ffffff;
+                border: 1px solid #1f1f1f;
+                border-radius: 10px;
+                padding: 8px 10px;
                 selection-background-color: #3daee9;
-                selection-color: #ffffff;
+                selection-color: #000000;
             }
             QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus {
-                border: 2px solid #3daee9;
-                padding: 3px 5px;
+                border: 1px solid #3daee9;
             }
+
             QListWidget, QTableWidget {
-                background-color: #ffffff;
-                alternate-background-color: #f7f8fa;
-                color: #31363b;
-                border: 1px solid #bdc3c7;
-                border-radius: 3px;
+                background-color: #000000;
+                alternate-background-color: #0b0b0b;
+                color: #ffffff;
+                border: 1px solid #1f1f1f;
+                border-radius: 12px;
+            }
+            QListWidget::item, QTableWidget::item {
+                padding: 6px;
             }
             QListWidget::item:selected, QTableWidget::item:selected {
                 background-color: #3daee9;
-                color: #ffffff;
+                color: #000000;
             }
-            QLabel {
-                color: #31363b;
-            }
+
             QHeaderView::section {
-                background-color: #e0e1e2;
-                color: #31363b;
-                padding: 4px 6px;
-                border: 1px solid #bdc3c7;
+                background-color: #0b0b0b;
+                color: #ffffff;
+                padding: 8px;
+                border: 1px solid #1f1f1f;
+            }
+
+            QPushButton {
+                background-color: #0b0b0b;
+                color: #ffffff;
+                border: 1px solid #1f1f1f;
+                border-radius: 12px;
+                padding: 8px 14px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                border-color: #3daee9;
+            }
+            QPushButton:pressed {
+                background-color: #111111;
+            }
+            QPushButton:disabled {
+                color: #7a7a7a;
+                border-color: #141414;
+            }
+
+            QToolButton {
+                background-color: transparent;
+                color: #ffffff;
+                border: 1px solid #1f1f1f;
+                border-radius: 10px;
+                padding: 6px 10px;
+            }
+            QToolButton:hover {
+                border-color: #3daee9;
+            }
+
+            QFrame#Card {
+                background-color: #0b0b0b;
+                border: 1px solid #1f1f1f;
+                border-radius: 12px;
             }
         """
+
         self.setStyleSheet(stylesheet)
 
     def go_previous(self) -> None:
