@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,6 +10,11 @@ from PySide6.QtCore import QProcess, QObject, Signal
 
 from .generators import NodeRuntime
 from .models import AppState, PlaybookAssignment
+
+
+def check_mkisofs_available() -> bool:
+    """Check if mkisofs is available in PATH."""
+    return shutil.which("mkisofs") is not None
 
 
 @dataclass
@@ -23,12 +31,10 @@ def _limit_expression(assignment: PlaybookAssignment) -> str:
     return ",".join(assignment.targets)
 
 
-def build_command_queue(
+def build_terraform_init_plan(
     repo_root: Path,
-    inventory_path: Path,
-    state: AppState,
 ) -> list[CommandSpec]:
-    commands = [
+    return [
         CommandSpec(
             program="terraform",
             arguments=[f"-chdir={repo_root}", "init"],
@@ -45,6 +51,13 @@ def build_command_queue(
             ],
             workdir=repo_root,
         ),
+    ]
+
+
+def build_terraform_apply(
+    repo_root: Path,
+) -> list[CommandSpec]:
+    return [
         CommandSpec(
             program="terraform",
             arguments=[f"-chdir={repo_root}", "apply", "plan.out"],
@@ -52,20 +65,44 @@ def build_command_queue(
         ),
     ]
 
+
+def build_ansible_playbooks(
+    repo_root: Path,
+    inventory_path: Path,
+    state: AppState,
+    *,
+    use_ssh: bool = True,
+) -> list[CommandSpec]:
+    """Build only the ansible-playbook commands (no terraform).
+
+    When use_ssh is False, we rely on inventory variables (e.g. libvirt connection plugin)
+    and omit SSH-specific flags.
+    """
+
+    commands = []
     for assignment in state.playbooks:
         if not assignment.enabled:
             continue
+
         arguments = [
             "-i",
             str(inventory_path),
             assignment.playbook_path,
-            "--private-key",
-            state.ssh_private_key,
-            "-u",
-            state.ssh_user,
         ]
+
+        if use_ssh:
+            arguments.extend(
+                [
+                    "--private-key",
+                    state.ssh_private_key,
+                    "-u",
+                    state.ssh_user,
+                ]
+            )
+
         if assignment.targets:
             arguments.extend(["--limit", _limit_expression(assignment)])
+
         commands.append(
             CommandSpec(
                 program="ansible-playbook",
@@ -75,6 +112,47 @@ def build_command_queue(
         )
 
     return commands
+
+
+def build_ssh_test(
+    inventory_path: Path,
+    state: AppState,
+) -> list[CommandSpec]:
+    """Build SSH connectivity test command."""
+    return [
+        CommandSpec(
+            program="ansible",
+            arguments=[
+                "-i",
+                str(inventory_path),
+                "all",
+                "-m",
+                "ping",
+                "--private-key",
+                state.ssh_private_key,
+                "-u",
+                state.ssh_user,
+            ],
+            workdir=Path("."),
+        )
+    ]
+
+
+def build_command_queue(
+    repo_root: Path,
+    inventory_path: Path,
+    state: AppState,
+) -> list[CommandSpec]:
+    commands = build_terraform_init_plan(repo_root) + build_terraform_apply(repo_root)
+    commands.extend(build_ansible_playbooks(repo_root, inventory_path, state))
+    return commands
+
+
+_ANSI_RE = re.compile(r"\x1B\[[0-?]*[ -/]*[@-~]")
+
+
+def _strip_ansi(value: str) -> str:
+    return _ANSI_RE.sub("", value)
 
 
 class CommandRunner(QObject):
@@ -109,6 +187,10 @@ class CommandRunner(QObject):
         self.process = QProcess(self)
         env = self.process.processEnvironment()
         env.insert("ANSIBLE_HOST_KEY_CHECKING", "False")
+        # Ensure /usr/bin is in PATH for mkisofs and other system tools
+        current_path = env.value("PATH", "")
+        if "/usr/bin" not in current_path:
+            env.insert("PATH", f"/usr/bin:{current_path}")
         self.process.setProcessEnvironment(env)
         self.process.setWorkingDirectory(str(command.workdir))
         self.process.readyReadStandardOutput.connect(self._emit_stdout)
@@ -122,6 +204,7 @@ class CommandRunner(QObject):
             return
         payload = bytes(self.process.readAllStandardOutput()).decode("utf-8", errors="replace")
         if payload:
+            payload = _strip_ansi(payload)
             for line in payload.rstrip("\n").splitlines():
                 self.log_line.emit(line)
 
@@ -130,6 +213,7 @@ class CommandRunner(QObject):
             return
         payload = bytes(self.process.readAllStandardError()).decode("utf-8", errors="replace")
         if payload:
+            payload = _strip_ansi(payload)
             for line in payload.rstrip("\n").splitlines():
                 self.log_line.emit(line)
 

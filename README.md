@@ -34,10 +34,33 @@ The virtual machines boot from the Ubuntu cloud image and are configured on firs
    - Install the Python packages from `apps/requirements.txt`:
      - `PySide6>=6.7`
      - `PyYAML>=6.0`
+     - `qtawesome>=1.3.1`
 
 ## Python Lab Wizard Setup
 
-The repository includes a local GUI helper under `apps/` that can generate `terraform.tfvars.json`, build a temporary Ansible inventory, and run Terraform plus selected playbooks.
+The repository includes a local GUI helper under `apps/` that can generate `terraform.tfvars.json`, run Terraform, and help you set up Ansible to run playbooks against the created libvirt VMs.
+
+### Lab Wizard features
+
+- Dark, high-contrast UI (white-on-black) with a card-based layout
+- Profile save/load for common lab configurations
+- Terraform controls: plan, apply, destroy, download `terraform.tfstate`
+  - Run buttons indicate result state (green on success, red on failure)
+- Playbook selection, ordering (move up/down), and target mapping (`--limit`)
+- Guided Ansible setup using libvirt/QEMU (no SSH required):
+  - Discovers running VMs using:
+    - `virsh -c qemu:///system list`
+    - `virsh -c qemu:///system domifaddr <vm name>`
+  - Shows a “Current systems” dialog (ID / Name / IP)
+  - Runs QEMU guest agent checks per VM:
+    - `guest-info`
+    - `guest-get-osinfo`
+    - Results are shown as readable key/value fields with ✓/✗ status per VM
+  - Generates an `inventory.ini` using the libvirt Ansible connection plugin:
+    - `ansible_connection=community.libvirt.libvirt_qemu`
+    - `ansible_libvirt_uri=qemu:///system`
+  - Final connectivity check runs:
+    - `ansible -i <inventory.ini> -m ping <vm name>`
 
 ### Create the virtual environment
 ```bash
@@ -57,9 +80,21 @@ source apps/.venv/bin/activate.fish
 python apps/run_lab_wizard.py
 ```
 
+### Running playbooks
+After Terraform Apply completes, use the app’s **Setup Ansible** button to generate the `inventory.ini` it will use moving forward. Once Setup Ansible is successful, you can deploy selected playbooks from within the app.
+
 ### Python dependencies installed by pip
 - `PySide6>=6.7`
 - `PyYAML>=6.0`
+- `qtawesome>=1.3.1` (icons)
+
+### Version history (Lab Wizard)
+- 2026-04-03
+  - Added a Preflight screen (required tool + libvirt connectivity checks, plus host resources and network discovery)
+  - Added configurable Terraform/Playbooks root paths
+  - Replaced SSH test with Setup Ansible (libvirt connection plugin inventory + guest agent checks + ping validation)
+  - Improved Deploy Ansible to work with playbooks that use `hosts:` groups while still honoring UI `--limit`
+  - Dark, card-based UI theme with icons and improved readability (monospace logs/review/inventory, colored statuses)
 
 ## Desktop Launcher
 
