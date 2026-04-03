@@ -34,6 +34,7 @@ The virtual machines boot from the Ubuntu cloud image and are configured on firs
    - Install the Python packages from `apps/requirements.txt`:
      - `PySide6>=6.7`
      - `PyYAML>=6.0`
+     - `qtawesome>=1.3.1`
 
 ## Python Lab Wizard Setup
 
@@ -85,7 +86,15 @@ After Terraform Apply completes, use the app’s **Setup Ansible** button to gen
 ### Python dependencies installed by pip
 - `PySide6>=6.7`
 - `PyYAML>=6.0`
-- `qtawesome` (icons)
+- `qtawesome>=1.3.1` (icons)
+
+### Version history (Lab Wizard)
+- 2026-04-03
+  - Added a Preflight screen (required tool + libvirt connectivity checks, plus host resources and network discovery)
+  - Added configurable Terraform/Playbooks root paths
+  - Replaced SSH test with Setup Ansible (libvirt connection plugin inventory + guest agent checks + ping validation)
+  - Improved Deploy Ansible to work with playbooks that use `hosts:` groups while still honoring UI `--limit`
+  - Dark, card-based UI theme with icons and improved readability (monospace logs/review/inventory, colored statuses)
 
 ## Desktop Launcher
 
