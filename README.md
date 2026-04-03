@@ -41,10 +41,12 @@ The repository includes a local GUI helper under `apps/` that can generate `terr
 
 ### Lab Wizard features
 
+- Dark, high-contrast UI (white-on-black) with a card-based layout
 - Profile save/load for common lab configurations
 - Terraform controls: plan, apply, destroy, download `terraform.tfstate`
-- Playbook selection, ordering, and target mapping (`--limit`)
-- Guided Ansible setup using libvirt/QEMU:
+  - Run buttons indicate result state (green on success, red on failure)
+- Playbook selection, ordering (move up/down), and target mapping (`--limit`)
+- Guided Ansible setup using libvirt/QEMU (no SSH required):
   - Discovers running VMs using:
     - `virsh -c qemu:///system list`
     - `virsh -c qemu:///system domifaddr <vm name>`
@@ -83,6 +85,7 @@ After Terraform Apply completes, use the app’s **Setup Ansible** button to gen
 ### Python dependencies installed by pip
 - `PySide6>=6.7`
 - `PyYAML>=6.0`
+- `qtawesome` (icons)
 
 ## Desktop Launcher
 
