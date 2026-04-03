@@ -2,13 +2,14 @@
 
 ## Version history
 
-### 2026-04-03
-- Lab Wizard: AppImage packaging notes and writable profile storage (XDG dirs) for read-only bundle mounts.
-- Lab Wizard: Added a Preflight screen (required tool + libvirt connectivity checks, plus host resources and network discovery)
-- Lab Wizard: Added configurable Terraform/Playbooks root paths
-- Lab Wizard: Replaced SSH test with Setup Ansible (libvirt connection plugin inventory + guest agent checks + ping validation)
-- Lab Wizard: Improved Deploy Ansible to work with playbooks that use `hosts:` groups while still honoring UI `--limit`
-- Lab Wizard: Dark, card-based UI theme with icons and improved readability (monospace logs/review/inventory, colored statuses)
+| Date | Area | Change |
+|------|------|--------|
+| 2026-04-03 | Lab Wizard | AppImage packaging notes and writable profile storage (XDG dirs) for read-only bundle mounts. |
+| 2026-04-03 | Lab Wizard | Added a Preflight screen (required tool + libvirt connectivity checks, plus host resources and network discovery). |
+| 2026-04-03 | Lab Wizard | Added configurable Terraform/Playbooks root paths. |
+| 2026-04-03 | Lab Wizard | Replaced SSH test with Setup Ansible (libvirt connection plugin inventory + guest agent checks + ping validation). |
+| 2026-04-03 | Lab Wizard | Improved Deploy Ansible to work with playbooks that use `hosts:` groups while still honoring UI `--limit`. |
+| 2026-04-03 | Lab Wizard | Dark, card-based UI theme with icons and improved readability (monospace logs/review/inventory, colored statuses). |
 
 This Terraform configuration creates 4 Ubuntu 24.04 virtual machines on QEMU/KVM using libvirt.
 The virtual machines boot from the Ubuntu cloud image and are configured on first boot with cloud-init.
@@ -100,7 +101,12 @@ After Terraform Apply completes, use the app’s **Setup Ansible** button to gen
 
 ### AppImage build (TestLab)
 
-The Lab Wizard can be packaged into an AppImage for easy distribution on Linux. The build output is placed in `appimage/`.
+The Lab Wizard can be packaged into an AppImage for easy distribution on Linux.
+
+- Local build output: `appimage/TestLab-x86_64.AppImage`
+- Link: [`TestLab-x86_64.AppImage`](appimage/TestLab-x86_64.AppImage)
+
+The build output is placed in `appimage/`.
 
 Notes:
 - AppImages mount the application bundle read-only at runtime. The app stores user profiles and generated output under XDG directories:
@@ -184,6 +190,10 @@ ARCH=x86_64 appimage/appimagetool.AppImage \
   appimage/TestLab.AppDir \
   appimage/TestLab-x86_64.AppImage
 ```
+
+## Screenshots
+
+![Lab Wizard preflight screen](docs/screenshots/preflight.png)
 
 ## Desktop Launcher
 
