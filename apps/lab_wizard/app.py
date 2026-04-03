@@ -73,6 +73,12 @@ class NodeTable(QTableWidget):
         super().__init__(0, 6)
         self.setHorizontalHeaderLabels(["Name", "Role", "CPU", "RAM (MB)", "Disk (GB)", "Extra Groups"])
         self.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.verticalHeader().setDefaultSectionSize(44)
+        self.setStyleSheet(
+            "QLineEdit, QSpinBox, QComboBox { min-height: 32px; padding: 6px 10px; font-size: 11pt; }"
+            "QComboBox::drop-down { border: 0px; width: 28px; }"
+            "QComboBox::down-arrow { image: none; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid #ffffff; margin-right: 8px; }"
+        )
 
     def set_node_count(self, count: int) -> None:
         while self.rowCount() < count:
@@ -85,7 +91,9 @@ class NodeTable(QTableWidget):
         self.insertRow(row)
 
         name = QLineEdit(f"node{row + 1}")
+        name.setMinimumHeight(32)
         role = QComboBox()
+        role.setMinimumHeight(32)
         role.addItems(ROLE_OPTIONS)
         if row == 0:
             role.setCurrentText("master")
@@ -101,19 +109,23 @@ class NodeTable(QTableWidget):
             name.setText("rancher")
 
         cpu = QSpinBox()
+        cpu.setMinimumHeight(32)
         cpu.setRange(1, 64)
         cpu.setValue(4 if row == 3 else 2)
 
         ram = QSpinBox()
+        ram.setMinimumHeight(32)
         ram.setRange(512, 262144)
         ram.setSingleStep(512)
         ram.setValue(8192 if row == 3 else 4096)
 
         disk = QSpinBox()
+        disk.setMinimumHeight(32)
         disk.setRange(10, 4096)
         disk.setValue(120 if row == 3 else 80)
 
         extra_groups = QLineEdit()
+        extra_groups.setMinimumHeight(32)
         extra_groups.setPlaceholderText("comma,separated,optional")
 
         self.setCellWidget(row, 0, name)
