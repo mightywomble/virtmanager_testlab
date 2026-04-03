@@ -67,9 +67,9 @@ from .storage import generated_dir, list_profiles, load_profile, save_profile
 from .ip_discovery import DiscoveredNode, discover_vm_ips, discover_vm_ips_from_terraform
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_TERRAFORM_ROOT = Path(__file__).resolve().parents[2]
 APP_ROOT = Path(__file__).resolve().parents[1]
-PLAYBOOKS_ROOT = REPO_ROOT / "playbooks"
+DEFAULT_PLAYBOOKS_ROOT = DEFAULT_TERRAFORM_ROOT / "playbooks"
 ROLE_OPTIONS = ["master", "worker", "generic", "rancher"]
 
 
@@ -180,8 +180,13 @@ class LabWizardWindow(QMainWindow):
         # Apply dark, card-based styling (Termix-inspired)
         self._apply_dark_theme()
 
-        self.scanned_playbooks: list[PlaybookInfo] = scan_playbooks(PLAYBOOKS_ROOT)
         self.state = self._default_state()
+
+        # Resolve configurable roots
+        self.terraform_root = Path(self.state.terraform_root) if self.state.terraform_root else DEFAULT_TERRAFORM_ROOT
+        self.playbooks_root = Path(self.state.playbooks_root) if self.state.playbooks_root else DEFAULT_PLAYBOOKS_ROOT
+
+        self.scanned_playbooks: list[PlaybookInfo] = scan_playbooks(self.playbooks_root)
         self.runner: CommandRunner | None = None
         self.ssh_connected = False
         self.discovered_nodes: list[DiscoveredNode] = []
@@ -251,6 +256,8 @@ class LabWizardWindow(QMainWindow):
     def _default_state(self) -> AppState:
         state = AppState(
             ssh_user="david",
+            terraform_root=str(DEFAULT_TERRAFORM_ROOT),
+            playbooks_root=str(DEFAULT_PLAYBOOKS_ROOT),
             nodes=[
                 NodeConfig(name="k8smaster", role="master"),
                 NodeConfig(name="k8snode1", role="worker"),
@@ -278,6 +285,47 @@ class LabWizardWindow(QMainWindow):
         )
         blurb.setWordWrap(True)
         layout.addWidget(blurb)
+
+        # Paths section
+        paths = QGroupBox("Paths")
+        paths_layout = QGridLayout(paths)
+        paths_layout.setHorizontalSpacing(16)
+        paths_layout.setVerticalSpacing(12)
+
+        self.terraform_root_edit = QLineEdit(str(self.terraform_root))
+        self.playbooks_root_edit = QLineEdit(str(self.playbooks_root))
+        for w in [self.terraform_root_edit, self.playbooks_root_edit]:
+            w.setMinimumHeight(36)
+
+        tf_browse = QPushButton("Browse…")
+        tf_browse.setMinimumHeight(36)
+        pb_browse = QPushButton("Browse…")
+        pb_browse.setMinimumHeight(36)
+
+        def choose_dir(edit: QLineEdit) -> None:
+            directory = QFileDialog.getExistingDirectory(self, "Select directory", edit.text().strip() or str(DEFAULT_TERRAFORM_ROOT))
+            if directory:
+                edit.setText(directory)
+
+        tf_browse.clicked.connect(lambda: choose_dir(self.terraform_root_edit))
+        pb_browse.clicked.connect(lambda: choose_dir(self.playbooks_root_edit))
+
+        paths_layout.addWidget(self._label_with_icon("Terraform root", self._icon_folder()), 0, 0)
+        paths_layout.addWidget(self.terraform_root_edit, 0, 1)
+        paths_layout.addWidget(tf_browse, 0, 2)
+        paths_layout.addWidget(self._label_with_icon("Playbooks root", self._icon_folder()), 1, 0)
+        paths_layout.addWidget(self.playbooks_root_edit, 1, 1)
+        paths_layout.addWidget(pb_browse, 1, 2)
+
+        apply_paths = QPushButton("Apply paths")
+        apply_paths.setIcon(self._icon_apply())
+        apply_paths.clicked.connect(self._apply_roots_from_preflight)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(apply_paths)
+        paths_layout.addLayout(row, 2, 0, 1, 3)
+
+        layout.addWidget(paths)
 
         self.preflight_table = QTableWidget(0, 3)
         self.preflight_table.setHorizontalHeaderLabels(["Check", "Status", "Details"])
@@ -606,6 +654,8 @@ class LabWizardWindow(QMainWindow):
             network_cidr=self.network_cidr_edit.text().strip() or "192.168.123.0/24",
             ubuntu_image_source=self.ubuntu_image_source_edit.text().strip() or "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
             libvirt_pool_path=self.libvirt_pool_path_edit.text().strip() or "/var/lib/libvirt/images-k8s",
+            terraform_root=str(getattr(self, "terraform_root", DEFAULT_TERRAFORM_ROOT)),
+            playbooks_root=str(getattr(self, "playbooks_root", DEFAULT_PLAYBOOKS_ROOT)),
             nodes=nodes,
             playbooks=assignments,
         )
@@ -711,7 +761,7 @@ class LabWizardWindow(QMainWindow):
         try:
             self._capture_state_from_widgets()
             warnings = build_warning_messages(self.state)
-            tfvars_path, materialized = write_tfvars(REPO_ROOT, self.state)
+            tfvars_path, materialized = write_tfvars(self.terraform_root, self.state)
             generated_dir(APP_ROOT)
             preview_lines = [
                 f"terraform.tfvars.json: {tfvars_path}",
@@ -983,6 +1033,9 @@ class LabWizardWindow(QMainWindow):
     def _icon_hash(self):
         return qta.icon("fa5s.hashtag", color="#ffffff")
 
+    def _icon_folder(self):
+        return qta.icon("fa5s.folder", color="#ffffff")
+
     def _icon_save(self):
         return qta.icon("fa5s.save", color="#39ff14")
 
@@ -1008,6 +1061,26 @@ class LabWizardWindow(QMainWindow):
             self.move_up_button.setIcon(self._icon_up())
         if hasattr(self, "move_down_button"):
             self.move_down_button.setIcon(self._icon_down())
+
+    def _apply_roots_from_preflight(self) -> None:
+        tf_root = Path(self.terraform_root_edit.text().strip() or str(DEFAULT_TERRAFORM_ROOT))
+        pb_root = Path(self.playbooks_root_edit.text().strip() or str(DEFAULT_PLAYBOOKS_ROOT))
+
+        self.terraform_root = tf_root
+        self.playbooks_root = pb_root
+        self.state = replace(
+            self.state,
+            terraform_root=str(tf_root),
+            playbooks_root=str(pb_root),
+        )
+
+        # Re-scan playbooks and refresh UI/state assignments.
+        self.scanned_playbooks = scan_playbooks(self.playbooks_root)
+        self._sync_playbook_checks()
+        self._refresh_assignment_list()
+        self._render_review()
+
+        self._run_preflight_checks()
 
     def _run_preflight_checks(self) -> None:
         tick = "✓"
@@ -1129,9 +1202,9 @@ class LabWizardWindow(QMainWindow):
 
         # Disk overview
         try:
-            du = shutil.disk_usage(str(REPO_ROOT))
+            du = shutil.disk_usage(str(self.terraform_root))
             free_gb = du.free / 1024 / 1024 / 1024
-            set_row("Host: Disk (repo)", True, f"Free {free_gb:.1f} GiB at {REPO_ROOT}")
+            set_row("Host: Disk (terraform root)", True, f"Free {free_gb:.1f} GiB at {self.terraform_root}")
         except Exception as exc:
             set_row("Host: Disk (repo)", False, str(exc))
 
@@ -1272,7 +1345,7 @@ class LabWizardWindow(QMainWindow):
 
         # Fallback to tfstate if virsh discovery failed
         if not self.discovered_nodes:
-            tfstate_path = REPO_ROOT / "terraform.tfstate"
+            tfstate_path = self.terraform_root / "terraform.tfstate"
             self.discovered_nodes = discover_vm_ips_from_terraform(tfstate_path)
 
         if self.discovered_nodes:
@@ -1303,12 +1376,12 @@ class LabWizardWindow(QMainWindow):
         
         try:
             self._capture_state_from_widgets()
-            tfvars_path, _ = write_tfvars(REPO_ROOT, self.state)
+            tfvars_path, _ = write_tfvars(self.terraform_root, self.state)
         except Exception as exc:
             QMessageBox.critical(self, "Config Error", str(exc))
             return
         
-        commands = build_terraform_init_plan(REPO_ROOT)
+        commands = build_terraform_init_plan(self.terraform_root)
         self.log_output.clear()
         self.run_summary.setText(
             f"Running Terraform Plan.\nterraform.tfvars.json: {tfvars_path}"
@@ -1331,7 +1404,7 @@ class LabWizardWindow(QMainWindow):
             )
             return
         
-        commands = build_terraform_apply(REPO_ROOT)
+        commands = build_terraform_apply(self.terraform_root)
         self.log_output.clear()
         self.run_summary.setText("Running Terraform Apply.")
         self._show_run_page()
@@ -1917,10 +1990,23 @@ class LabWizardWindow(QMainWindow):
 
         return sorted(result)
 
+    def _resolve_playbook_path(self, playbook_path: str) -> Path:
+        p = Path(playbook_path)
+        if p.is_absolute():
+            return p
+
+        # Prefer relative to playbooks root parent (so `playbooks/...` works)
+        candidate = self.playbooks_root.parent / p
+        if candidate.exists():
+            return candidate
+
+        # Fallback to terraform root
+        return self.terraform_root / p
+
     def _playbook_host_patterns(self, playbook_path: str) -> set[str]:
         """Return all `hosts:` patterns used by plays in a playbook file."""
 
-        full_path = REPO_ROOT / playbook_path
+        full_path = self._resolve_playbook_path(playbook_path)
         if not full_path.exists():
             return set()
 
@@ -1973,7 +2059,7 @@ class LabWizardWindow(QMainWindow):
 
         try:
             self._capture_state_from_widgets()
-            _, _ = write_tfvars(REPO_ROOT, self.state)
+            _, _ = write_tfvars(self.terraform_root, self.state)
 
             base_inventory_path = self.ansible_inventory_ini_path
 
@@ -2003,11 +2089,18 @@ class LabWizardWindow(QMainWindow):
                         )
                         break
 
-                args = ["-i", str(inventory_path), assignment.playbook_path]
+                play_path = self._resolve_playbook_path(assignment.playbook_path)
+                args = ["-i", str(inventory_path), str(play_path)]
                 if limit_expr:
                     args.extend(["--limit", limit_expr])
 
-                commands.append(CommandSpec(program="ansible-playbook", arguments=args, workdir=REPO_ROOT))
+                commands.append(
+                    CommandSpec(
+                        program="ansible-playbook",
+                        arguments=args,
+                        workdir=self.playbooks_root.parent,
+                    )
+                )
 
         except Exception as exc:
             QMessageBox.critical(self, "Config Error", str(exc))
@@ -2100,7 +2193,7 @@ class LabWizardWindow(QMainWindow):
             self.run_summary.setText(self.run_summary.text() + "\n\nDestroy failed. Check logs.")
 
     def download_tfstate(self) -> None:
-        tfstate_path = REPO_ROOT / "terraform.tfstate"
+        tfstate_path = self.terraform_root / "terraform.tfstate"
         if not tfstate_path.exists():
             QMessageBox.warning(self, "File Not Found", "terraform.tfstate not found. Have you run Terraform Apply?")
             return

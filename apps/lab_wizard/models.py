@@ -55,6 +55,11 @@ class AppState:
     network_cidr: str = "192.168.123.0/24"
     ubuntu_image_source: str = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
     libvirt_pool_path: str = "/var/lib/libvirt/images-k8s"
+
+    # Root directories
+    terraform_root: str = ""
+    playbooks_root: str = ""
+
     nodes: list[NodeConfig] = field(default_factory=list)
     playbooks: list[PlaybookAssignment] = field(default_factory=list)
 
@@ -67,6 +72,8 @@ class AppState:
             "network_cidr": self.network_cidr,
             "ubuntu_image_source": self.ubuntu_image_source,
             "libvirt_pool_path": self.libvirt_pool_path,
+            "terraform_root": self.terraform_root,
+            "playbooks_root": self.playbooks_root,
             "nodes": [node.to_dict() for node in self.nodes],
             "playbooks": [playbook.to_dict() for playbook in self.playbooks],
         }
@@ -81,6 +88,8 @@ class AppState:
             network_cidr=str(payload.get("network_cidr", "192.168.123.0/24")),
             ubuntu_image_source=str(payload.get("ubuntu_image_source", "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img")),
             libvirt_pool_path=str(payload.get("libvirt_pool_path", "/var/lib/libvirt/images-k8s")),
+            terraform_root=str(payload.get("terraform_root", "")),
+            playbooks_root=str(payload.get("playbooks_root", "")),
             nodes=[NodeConfig.from_dict(node) for node in payload.get("nodes", [])],
             playbooks=[
                 PlaybookAssignment.from_dict(playbook)
