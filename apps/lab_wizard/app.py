@@ -247,12 +247,22 @@ class LabWizardWindow(QMainWindow):
 
         basics = QGroupBox("Cluster Settings")
         basics_layout = QGridLayout(basics)
+        basics_layout.setHorizontalSpacing(16)
+        basics_layout.setVerticalSpacing(12)
+
         self.node_count_spin = QSpinBox()
         self.node_count_spin.setRange(1, 100)
         self.node_count_spin.valueChanged.connect(self._sync_node_count)
+        self.node_count_spin.setMinimumHeight(36)
+
         self.ssh_user_edit = QLineEdit()
+        self.ssh_user_edit.setMinimumHeight(36)
+
         self.ssh_key_edit = QLineEdit()
+        self.ssh_key_edit.setMinimumHeight(36)
+
         key_button = QPushButton("Browse…")
+        key_button.setMinimumHeight(36)
         key_button.clicked.connect(self._choose_ssh_key)
         self.network_mode_label = QLabel("NAT")
         self.network_name_edit = QLineEdit()
@@ -260,22 +270,30 @@ class LabWizardWindow(QMainWindow):
         self.ubuntu_image_source_edit = QLineEdit()
         self.libvirt_pool_path_edit = QLineEdit()
 
-        basics_layout.addWidget(QLabel("Node Count"), 0, 0)
+        for w in [
+            self.network_name_edit,
+            self.network_cidr_edit,
+            self.ubuntu_image_source_edit,
+            self.libvirt_pool_path_edit,
+        ]:
+            w.setMinimumHeight(36)
+
+        basics_layout.addWidget(self._label_with_icon("Node Count", self._icon_hash()), 0, 0)
         basics_layout.addWidget(self.node_count_spin, 0, 1)
-        basics_layout.addWidget(QLabel("SSH User"), 1, 0)
+        basics_layout.addWidget(self._label_with_icon("SSH User", self._icon_user()), 1, 0)
         basics_layout.addWidget(self.ssh_user_edit, 1, 1)
-        basics_layout.addWidget(QLabel("SSH Private Key"), 2, 0)
+        basics_layout.addWidget(self._label_with_icon("SSH Private Key", self._icon_key()), 2, 0)
         basics_layout.addWidget(self.ssh_key_edit, 2, 1)
         basics_layout.addWidget(key_button, 2, 2)
-        basics_layout.addWidget(QLabel("Network Mode"), 3, 0)
+        basics_layout.addWidget(self._label_with_icon("Network Mode", self._icon_network()), 3, 0)
         basics_layout.addWidget(self.network_mode_label, 3, 1)
-        basics_layout.addWidget(QLabel("Network Name"), 4, 0)
+        basics_layout.addWidget(self._label_with_icon("Network Name", self._icon_tag()), 4, 0)
         basics_layout.addWidget(self.network_name_edit, 4, 1)
-        basics_layout.addWidget(QLabel("Network CIDR"), 5, 0)
+        basics_layout.addWidget(self._label_with_icon("Network CIDR", self._icon_globe()), 5, 0)
         basics_layout.addWidget(self.network_cidr_edit, 5, 1)
-        basics_layout.addWidget(QLabel("Ubuntu Image Source"), 6, 0)
+        basics_layout.addWidget(self._label_with_icon("Ubuntu Image Source", self._icon_link()), 6, 0)
         basics_layout.addWidget(self.ubuntu_image_source_edit, 6, 1)
-        basics_layout.addWidget(QLabel("Libvirt Pool Path"), 7, 0)
+        basics_layout.addWidget(self._label_with_icon("Libvirt Pool Path", self._icon_hdd()), 7, 0)
         basics_layout.addWidget(self.libvirt_pool_path_edit, 7, 1)
 
         self.node_table = NodeTable()
@@ -361,6 +379,10 @@ class LabWizardWindow(QMainWindow):
         self.terraform_plan_button = QPushButton("Terraform Plan")
         self.terraform_apply_button = QPushButton("Terraform Apply")
         self.terraform_destroy_button = QPushButton("Terraform Destroy")
+
+        self.terraform_plan_button.clicked.connect(lambda: self._reset_action_button(self.terraform_plan_button))
+        self.terraform_apply_button.clicked.connect(lambda: self._reset_action_button(self.terraform_apply_button))
+        self.terraform_destroy_button.clicked.connect(lambda: self._reset_action_button(self.terraform_destroy_button))
         # Destroy button uses KDE destructive action color
         self.terraform_destroy_button.setStyleSheet(
             "QPushButton { background-color: #da4453; color: white; padding: 4px 8px; border-radius: 3px; }"
@@ -383,8 +405,10 @@ class LabWizardWindow(QMainWindow):
         ansible_controls = QHBoxLayout()
         self.test_ssh_button = QPushButton("Setup Ansible")
         self.test_ssh_button.setEnabled(False)  # Enabled after Terraform Apply discovers VMs
-        self.deploy_ansible_button = QPushButton("Deploy Selected Playbooks")
+        self.deploy_ansible_button = QPushButton("Deploy Ansible")
         self.deploy_ansible_button.setEnabled(False)
+        self.test_ssh_button.clicked.connect(lambda: self._reset_action_button(self.test_ssh_button))
+        self.deploy_ansible_button.clicked.connect(lambda: self._reset_action_button(self.deploy_ansible_button))
         self.test_ssh_button.clicked.connect(self.setup_ansible)
         self.deploy_ansible_button.clicked.connect(self.deploy_ansible_playbooks)
         ansible_controls.addWidget(QLabel("Ansible:"))
@@ -539,9 +563,12 @@ class LabWizardWindow(QMainWindow):
     def _refresh_assignment_list(self) -> None:
         self._capture_state_from_widgets()
         self.assignment_list.clear()
+        play_icon = self._icon_playbook()
         for assignment in self.state.playbooks:
             if assignment.enabled:
-                self.assignment_list.addItem(assignment.playbook_path)
+                item = QListWidgetItem(assignment.playbook_path)
+                item.setIcon(play_icon)
+                self.assignment_list.addItem(item)
         if self.assignment_list.count() > 0:
             self.assignment_list.setCurrentRow(0)
         else:
@@ -754,6 +781,16 @@ class LabWizardWindow(QMainWindow):
                 padding: 8px 14px;
                 font-weight: 600;
             }
+            QPushButton[result="ok"] {
+                background-color: #27ae60;
+                border: 1px solid #27ae60;
+                color: #000000;
+            }
+            QPushButton[result="fail"] {
+                background-color: #da4453;
+                border: 1px solid #da4453;
+                color: #000000;
+            }
             QPushButton:hover {
                 border-color: #3daee9;
             }
@@ -785,6 +822,22 @@ class LabWizardWindow(QMainWindow):
 
         self.setStyleSheet(stylesheet)
 
+    def _label_with_icon(self, text: str, icon) -> QWidget:
+        w = QWidget()
+        row = QHBoxLayout(w)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+
+        icon_label = QLabel()
+        icon_label.setPixmap(icon.pixmap(16, 16))
+        icon_label.setFixedWidth(18)
+
+        text_label = QLabel(text)
+        row.addWidget(icon_label)
+        row.addWidget(text_label)
+        row.addStretch(1)
+        return w
+
     def _icon_host(self):
         # computer icon
         return qta.icon("fa5s.desktop", color="#ffffff")
@@ -815,6 +868,43 @@ class LabWizardWindow(QMainWindow):
 
     def _icon_deploy(self):
         return qta.icon("fa5s.rocket", color="#ffffff")
+
+    def _icon_playbook(self):
+        return qta.icon("fa5s.scroll", color="#ffffff")
+
+    def _icon_user(self):
+        return qta.icon("fa5s.user", color="#ffffff")
+
+    def _icon_key(self):
+        return qta.icon("fa5s.key", color="#ffffff")
+
+    def _icon_network(self):
+        return qta.icon("fa5s.project-diagram", color="#ffffff")
+
+    def _icon_tag(self):
+        return qta.icon("fa5s.tag", color="#ffffff")
+
+    def _icon_globe(self):
+        return qta.icon("fa5s.globe", color="#ffffff")
+
+    def _icon_link(self):
+        return qta.icon("fa5s.link", color="#ffffff")
+
+    def _icon_hdd(self):
+        return qta.icon("fa5s.hdd", color="#ffffff")
+
+    def _icon_hash(self):
+        return qta.icon("fa5s.hashtag", color="#ffffff")
+
+    def _reset_action_button(self, button: QPushButton) -> None:
+        button.setProperty("result", "")
+        button.style().unpolish(button)
+        button.style().polish(button)
+
+    def _set_action_button_result(self, button: QPushButton, success: bool) -> None:
+        button.setProperty("result", "ok" if success else "fail")
+        button.style().unpolish(button)
+        button.style().polish(button)
 
     def _apply_run_page_icons(self) -> None:
         # Page 5 buttons: icon + text
@@ -891,6 +981,8 @@ class LabWizardWindow(QMainWindow):
         self.runner.start()
 
     def _handle_run_complete(self, success: bool) -> None:
+        # Used by Terraform Plan.
+        self._set_action_button_result(self.terraform_plan_button, success)
         if success:
             self.run_summary.setText(self.run_summary.text() + "\n\nRun finished successfully.")
         else:
@@ -980,6 +1072,7 @@ class LabWizardWindow(QMainWindow):
         self.runner.start()
 
     def _handle_terraform_apply_complete(self, success: bool) -> None:
+        self._set_action_button_result(self.terraform_apply_button, success)
         if success:
             self.run_summary.setText(self.run_summary.text() + "\n\nTerraform Apply completed successfully.")
             self.test_ssh_button.setEnabled(True)  # Enable Setup Ansible button
@@ -993,6 +1086,7 @@ class LabWizardWindow(QMainWindow):
         self.run_summary.setText("Discovering current systems...")
 
         if not self._discover_vm_ips():
+            self._set_action_button_result(self.test_ssh_button, False)
             QMessageBox.warning(
                 self,
                 "No VMs Found",
@@ -1005,10 +1099,12 @@ class LabWizardWindow(QMainWindow):
 
         test_results = self._run_guest_agent_tests_dialog(self.discovered_nodes)
         if test_results is None:
+            self._set_action_button_result(self.test_ssh_button, False)
             return
 
         successful = [node for node in self.discovered_nodes if test_results.get(node.name, False)]
         if not successful:
+            self._set_action_button_result(self.test_ssh_button, False)
             QMessageBox.warning(
                 self,
                 "No Successful Systems",
@@ -1026,10 +1122,12 @@ class LabWizardWindow(QMainWindow):
         self.ansible_inventory_ini_path = inventory_path
 
         if not self._show_inventory_ini_dialog(inventory_path):
+            self._set_action_button_result(self.test_ssh_button, False)
             return
 
         self._run_ansible_ping_dialog(inventory_path, successful)
 
+        self._set_action_button_result(self.test_ssh_button, True)
         self.ssh_status_label.setText(f"Setup Status: ✓ Ready ({len(successful)} systems)")
         self.ssh_status_label.setStyleSheet("color: #27ae60; font-weight: bold;")
         self.deploy_ansible_button.setEnabled(True)
@@ -1455,6 +1553,7 @@ class LabWizardWindow(QMainWindow):
         self.runner.start()
 
     def _handle_ansible_deploy_complete(self, success: bool) -> None:
+        self._set_action_button_result(self.deploy_ansible_button, success)
         if success:
             self.run_summary.setText(self.run_summary.text() + "\n\nAll playbooks deployed successfully!")
             # Update status icons to green
