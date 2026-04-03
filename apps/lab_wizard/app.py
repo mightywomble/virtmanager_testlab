@@ -371,6 +371,14 @@ class LabWizardWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
 
+        # Profile controls live here (requested)
+        profile_row = QHBoxLayout()
+        profile_row.addWidget(QLabel("Profile"))
+        profile_row.addWidget(self.profile_combo, 1)
+        profile_row.addWidget(self.load_profile_button)
+        profile_row.addWidget(self.save_profile_button)
+        layout.addLayout(profile_row)
+
         basics = QGroupBox("Cluster Settings")
         basics_layout = QGridLayout(basics)
         basics_layout.setHorizontalSpacing(16)
@@ -430,14 +438,6 @@ class LabWizardWindow(QMainWindow):
     def _build_playbook_page(self) -> None:
         page = QWidget()
         outer = QVBoxLayout(page)
-
-        # Profile controls live here (requested: only on screen 2 / Playbooks)
-        profile_row = QHBoxLayout()
-        profile_row.addWidget(QLabel("Profile"))
-        profile_row.addWidget(self.profile_combo, 1)
-        profile_row.addWidget(self.load_profile_button)
-        profile_row.addWidget(self.save_profile_button)
-        outer.addLayout(profile_row)
 
         layout = QHBoxLayout()
 
@@ -586,7 +586,7 @@ class LabWizardWindow(QMainWindow):
         self.log_output.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.log_output.setStyleSheet(
             "QPlainTextEdit { font-family: 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace; "
-            "color: #ffffff; }"
+            "color: #39ff14; }"
         )
         self.log_frame = QFrame()
         log_layout = QVBoxLayout(self.log_frame)
@@ -1052,6 +1052,9 @@ class LabWizardWindow(QMainWindow):
 
     def _icon_folder(self):
         return qta.icon("fa5s.folder", color="#ffffff")
+
+    def _icon_test(self):
+        return qta.icon("fa5s.vial", color="#ffffff")
 
     def _icon_save(self):
         return qta.icon("fa5s.save", color="#39ff14")
@@ -1649,7 +1652,8 @@ class LabWizardWindow(QMainWindow):
         root.addLayout(content, 1)
 
         buttons = QHBoxLayout()
-        retry_button = QPushButton("Retry")
+        retry_button = QPushButton("Test")
+        retry_button.setIcon(self._icon_test())
         retry_note = QLabel("This may take several minutes")
         retry_note.setStyleSheet("color: #cfcfcf;")
         retry_countdown = QLabel("")
@@ -1750,7 +1754,7 @@ class LabWizardWindow(QMainWindow):
             auto_retry["remaining"] = 0
             timer.stop()
             countdown_timer.stop()
-            retry_button.setText("Retry")
+            retry_button.setText("Test")
             retry_countdown.setVisible(False)
 
         def start_auto_retry() -> None:

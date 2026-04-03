@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -147,6 +148,13 @@ def build_command_queue(
     return commands
 
 
+_ANSI_RE = re.compile(r"\x1B\[[0-?]*[ -/]*[@-~]")
+
+
+def _strip_ansi(value: str) -> str:
+    return _ANSI_RE.sub("", value)
+
+
 class CommandRunner(QObject):
     log_line = Signal(str)
     command_started = Signal(str)
@@ -196,6 +204,7 @@ class CommandRunner(QObject):
             return
         payload = bytes(self.process.readAllStandardOutput()).decode("utf-8", errors="replace")
         if payload:
+            payload = _strip_ansi(payload)
             for line in payload.rstrip("\n").splitlines():
                 self.log_line.emit(line)
 
@@ -204,6 +213,7 @@ class CommandRunner(QObject):
             return
         payload = bytes(self.process.readAllStandardError()).decode("utf-8", errors="replace")
         if payload:
+            payload = _strip_ansi(payload)
             for line in payload.rstrip("\n").splitlines():
                 self.log_line.emit(line)
 
