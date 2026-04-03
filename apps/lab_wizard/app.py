@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -187,16 +188,16 @@ class LabWizardWindow(QMainWindow):
 
         self.profile_combo = QComboBox()
         self.refresh_profiles()
-        save_profile_button = QPushButton("Save Profile")
-        load_profile_button = QPushButton("Load Profile")
-        save_profile_button.clicked.connect(self.save_current_profile)
-        load_profile_button.clicked.connect(self.load_selected_profile)
+        self.save_profile_button = QPushButton("Save Profile")
+        self.load_profile_button = QPushButton("Load Profile")
+        self.save_profile_button.clicked.connect(self.save_current_profile)
+        self.load_profile_button.clicked.connect(self.load_selected_profile)
 
         top_bar = QHBoxLayout()
         top_bar.addWidget(QLabel("Profile"))
         top_bar.addWidget(self.profile_combo, 1)
-        top_bar.addWidget(load_profile_button)
-        top_bar.addWidget(save_profile_button)
+        top_bar.addWidget(self.load_profile_button)
+        top_bar.addWidget(self.save_profile_button)
 
         self.pages = QStackedWidget()
         self.page_titles = [
@@ -220,6 +221,8 @@ class LabWizardWindow(QMainWindow):
         self._build_target_page()
         self._build_review_page()
         self._build_run_page()
+        self._apply_top_bar_icons()
+        self._apply_page2_icons()
         self._apply_run_page_icons()
         self._refresh_from_state()
 
@@ -336,6 +339,8 @@ class LabWizardWindow(QMainWindow):
         order_buttons = QHBoxLayout()
         up = QPushButton("Move Up")
         down = QPushButton("Move Down")
+        self.move_up_button = up
+        self.move_down_button = down
         up.clicked.connect(lambda: self._move_playbook(-1))
         down.clicked.connect(lambda: self._move_playbook(1))
         order_buttons.addWidget(up)
@@ -381,6 +386,10 @@ class LabWizardWindow(QMainWindow):
         layout = QVBoxLayout(page)
         self.review_text = QPlainTextEdit()
         self.review_text.setReadOnly(True)
+        self.review_text.setStyleSheet(
+            "QPlainTextEdit { font-family: 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace; "
+            "color: #39ff14; }"
+        )
         layout.addWidget(self.review_text)
         self.pages.addWidget(page)
 
@@ -452,6 +461,10 @@ class LabWizardWindow(QMainWindow):
         self.log_output = QPlainTextEdit()
         self.log_output.setReadOnly(True)
         self.log_output.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.log_output.setStyleSheet(
+            "QPlainTextEdit { font-family: 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace; "
+            "color: #ffffff; }"
+        )
         self.log_frame = QFrame()
         log_layout = QVBoxLayout(self.log_frame)
         log_layout.addWidget(self.log_toggle, 0, Qt.AlignLeft)
@@ -757,7 +770,7 @@ class LabWizardWindow(QMainWindow):
             QLineEdit, QPlainTextEdit, QSpinBox, QComboBox {
                 background-color: #000000;
                 color: #ffffff;
-                border: 1px solid #1f1f1f;
+                border: 1px solid #ffffff;
                 border-radius: 10px;
                 padding: 8px 10px;
                 selection-background-color: #3daee9;
@@ -911,6 +924,29 @@ class LabWizardWindow(QMainWindow):
 
     def _icon_hash(self):
         return qta.icon("fa5s.hashtag", color="#ffffff")
+
+    def _icon_save(self):
+        return qta.icon("fa5s.save", color="#39ff14")
+
+    def _icon_load(self):
+        return qta.icon("fa5s.folder-open", color="#ffd400")
+
+    def _icon_up(self):
+        return qta.icon("fa5s.arrow-up", color="#ffffff")
+
+    def _icon_down(self):
+        return qta.icon("fa5s.arrow-down", color="#ffffff")
+
+    def _apply_top_bar_icons(self) -> None:
+        self.save_profile_button.setIcon(self._icon_save())
+        self.load_profile_button.setIcon(self._icon_load())
+
+    def _apply_page2_icons(self) -> None:
+        # Move Up/Down buttons
+        if hasattr(self, "move_up_button"):
+            self.move_up_button.setIcon(self._icon_up())
+        if hasattr(self, "move_down_button"):
+            self.move_down_button.setIcon(self._icon_down())
 
     def _reset_action_button(self, button: QPushButton) -> None:
         button.setProperty("result", "")
@@ -1417,6 +1453,10 @@ class LabWizardWindow(QMainWindow):
 
         text = QPlainTextEdit()
         text.setReadOnly(True)
+        text.setStyleSheet(
+            "QPlainTextEdit { font-family: 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace; "
+            "color: #39ff14; }"
+        )
         try:
             text.setPlainText(inventory_path.read_text(encoding="utf-8"))
         except Exception as exc:
@@ -1475,9 +1515,12 @@ class LabWizardWindow(QMainWindow):
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         layout.addWidget(table, 1)
 
-        output = QPlainTextEdit()
+        output = QTextEdit()
         output.setReadOnly(True)
-        output.setMaximumHeight(120)
+        output.setMaximumHeight(140)
+        output.setStyleSheet(
+            "QTextEdit { font-family: 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace; color: #ffffff; }"
+        )
         layout.addWidget(output)
 
         def run_ping_checks() -> None:
@@ -1488,7 +1531,7 @@ class LabWizardWindow(QMainWindow):
 
             for node in nodes:
                 cmd = ["ansible", "-i", str(inventory_path), "-m", "ping", node.name]
-                output.appendPlainText(f"$ {' '.join(cmd)}")
+                output.append(f"<span style='color:#8ab4f8'>$ {' '.join(cmd)}</span>")
 
                 try:
                     result = subprocess.run(
@@ -1516,11 +1559,29 @@ class LabWizardWindow(QMainWindow):
                 ping_item.setForeground(QBrush(QColor("#27ae60")) if ok else QBrush(QColor("#da4453")))
                 table.setItem(row, 2, ping_item)
 
+                def emit(payload: str) -> None:
+                    for line in payload.splitlines():
+                        upper = line.upper()
+                        if "SUCCESS" in upper or "PONG" in upper:
+                            color = "#39ff14"
+                        elif "WARNING" in upper:
+                            color = "#b36bff"
+                        elif "FAILED" in upper or "UNREACHABLE" in upper or "ERROR" in upper:
+                            color = "#da4453"
+                        else:
+                            color = "#ffffff"
+                        safe = (
+                            line.replace("&", "&amp;")
+                            .replace("<", "&lt;")
+                            .replace(">", "&gt;")
+                        )
+                        output.append(f"<span style='color:{color}'>{safe}</span>")
+
                 if stdout.strip():
-                    output.appendPlainText(stdout.rstrip())
+                    emit(stdout.rstrip())
                 if stderr.strip():
-                    output.appendPlainText(stderr.rstrip())
-                output.appendPlainText("")
+                    emit(stderr.rstrip())
+                output.append("<br/>")
 
         run_ping_checks()
 
