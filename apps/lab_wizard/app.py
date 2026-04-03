@@ -5,11 +5,12 @@ from pathlib import Path
 from typing import Iterable
 
 import json
+import shutil
 import subprocess
 
 import yaml
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette
 
 import qtawesome as qta
@@ -204,12 +205,15 @@ class LabWizardWindow(QMainWindow):
 
         self.pages = QStackedWidget()
         self.page_titles = [
-            "1. Cluster",
-            "2. Playbooks",
-            "3. Target Mapping",
-            "4. Review",
-            "5. Run",
+            "1. Preflight",
+            "2. Cluster",
+            "3. Playbooks",
+            "4. Target Mapping",
+            "5. Review",
+            "6. Run",
         ]
+
+        self.preflight_required_ok = False
 
         self.step_label = QLabel()
         self.step_label.setFont(QFont("Noto Sans", 14, QFont.Bold))
@@ -219,6 +223,7 @@ class LabWizardWindow(QMainWindow):
         self.prev_button.clicked.connect(self.go_previous)
         self.next_button.clicked.connect(self.go_next)
 
+        self._build_preflight_page()
         self._build_cluster_page()
         self._build_playbook_page()
         self._build_target_page()
@@ -228,6 +233,7 @@ class LabWizardWindow(QMainWindow):
         self._apply_page2_icons()
         self._apply_run_page_icons()
         self._refresh_from_state()
+        self._run_preflight_checks()
 
         nav = QHBoxLayout()
         nav.addWidget(self.prev_button)
@@ -258,6 +264,44 @@ class LabWizardWindow(QMainWindow):
             ],
         )
         return state
+
+    def _build_preflight_page(self) -> None:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+
+        header = QLabel("Host preflight checks")
+        header.setStyleSheet("font-weight: 700; font-size: 13pt;")
+        layout.addWidget(header)
+
+        blurb = QLabel(
+            "This step verifies required tools and libvirt connectivity.\n"
+            "Fix any failed required checks before continuing."
+        )
+        blurb.setWordWrap(True)
+        layout.addWidget(blurb)
+
+        self.preflight_table = QTableWidget(0, 3)
+        self.preflight_table.setHorizontalHeaderLabels(["Check", "Status", "Details"])
+        self.preflight_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.preflight_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.preflight_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.preflight_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.preflight_table.setSelectionMode(QAbstractItemView.NoSelection)
+        layout.addWidget(self.preflight_table, 1)
+
+        self.preflight_hint = QLabel("")
+        self.preflight_hint.setWordWrap(True)
+        layout.addWidget(self.preflight_hint)
+
+        actions = QHBoxLayout()
+        self.preflight_refresh_button = QPushButton("Refresh checks")
+        self.preflight_refresh_button.setIcon(self._icon_refresh())
+        self.preflight_refresh_button.clicked.connect(self._run_preflight_checks)
+        actions.addWidget(self.preflight_refresh_button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+
+        self.pages.addWidget(page)
 
     def _build_cluster_page(self) -> None:
         page = QWidget()
@@ -940,6 +984,9 @@ class LabWizardWindow(QMainWindow):
     def _icon_down(self):
         return qta.icon("fa5s.arrow-down", color="#ffffff")
 
+    def _icon_refresh(self):
+        return qta.icon("fa5s.sync-alt", color="#ffffff")
+
     def _apply_top_bar_icons(self) -> None:
         self.save_profile_button.setIcon(self._icon_save())
         self.load_profile_button.setIcon(self._icon_load())
@@ -950,6 +997,156 @@ class LabWizardWindow(QMainWindow):
             self.move_up_button.setIcon(self._icon_up())
         if hasattr(self, "move_down_button"):
             self.move_down_button.setIcon(self._icon_down())
+
+    def _run_preflight_checks(self) -> None:
+        tick = "✓"
+        cross = "✗"
+
+        def set_row(check: str, ok: bool, details: str) -> None:
+            row = self.preflight_table.rowCount()
+            self.preflight_table.insertRow(row)
+            self.preflight_table.setItem(row, 0, QTableWidgetItem(check))
+            status_item = QTableWidgetItem(tick if ok else cross)
+            status_item.setForeground(QBrush(QColor("#27ae60")) if ok else QBrush(QColor("#da4453")))
+            self.preflight_table.setItem(row, 1, status_item)
+            self.preflight_table.setItem(row, 2, QTableWidgetItem(details))
+
+        def which(name: str) -> str | None:
+            return shutil.which(name)
+
+        def run(cmd: list[str], timeout: int = 5) -> tuple[bool, str]:
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            except FileNotFoundError:
+                return False, "not found"
+            except subprocess.TimeoutExpired:
+                return False, "timeout"
+            if r.returncode != 0:
+                msg = (r.stderr or r.stdout or "failed").strip()
+                return False, msg
+            return True, (r.stdout or "ok").strip()
+
+        def read_meminfo() -> tuple[str, str]:
+            total_kb = None
+            avail_kb = None
+            try:
+                with open("/proc/meminfo", "r", encoding="utf-8") as f:
+                    for line in f:
+                        if line.startswith("MemTotal:"):
+                            total_kb = int(line.split()[1])
+                        if line.startswith("MemAvailable:"):
+                            avail_kb = int(line.split()[1])
+            except Exception:
+                return "unknown", "unknown"
+            def fmt(kb: int | None) -> str:
+                if kb is None:
+                    return "unknown"
+                gb = kb / 1024 / 1024
+                return f"{gb:.1f} GiB"
+            return fmt(total_kb), fmt(avail_kb)
+
+        # Reset
+        self.preflight_table.setRowCount(0)
+        problems: list[str] = []
+
+        # Tools
+        required_tools = {
+            "virsh": "Install libvirt client tools (virsh)",
+            "terraform": "Install Terraform",
+            "ansible": "Install Ansible",
+            "ansible-playbook": "Install Ansible (ansible-playbook)",
+            "mkisofs": "Install mkisofs (cdrtools)",
+        }
+        optional_tools = {
+            "virt-manager": "Install virt-manager (optional GUI)",
+            "lspci": "Install pciutils for GPU detection (optional)",
+            "nvidia-smi": "Install NVIDIA drivers/tools (optional)",
+            "qemu-system-x86_64": "Install QEMU system emulator (qemu-system-x86_64)",
+        }
+
+        required_ok = True
+        for tool, hint in required_tools.items():
+            path = which(tool)
+            ok = path is not None
+            required_ok = required_ok and ok
+            set_row(f"Tool: {tool}", ok, path or hint)
+            if not ok:
+                problems.append(hint)
+
+        for tool, hint in optional_tools.items():
+            path = which(tool)
+            ok = path is not None
+            set_row(f"Tool: {tool} (optional)", ok, path or hint)
+
+        # Libvirt connectivity + networks
+        ok_ver, ver_out = run(["virsh", "-c", "qemu:///system", "version"], timeout=8) if which("virsh") else (False, "virsh missing")
+        set_row("Libvirt: virsh version", ok_ver, ver_out.splitlines()[0] if ver_out else ver_out)
+        if not ok_ver:
+            required_ok = False
+            problems.append("Check libvirt service permissions and qemu:///system access")
+
+        ok_nets, nets_out = run(["virsh", "-c", "qemu:///system", "net-list", "--all"], timeout=8) if which("virsh") else (False, "virsh missing")
+        if ok_nets:
+            # show first few lines
+            preview = " / ".join([line.strip() for line in nets_out.splitlines()[:4] if line.strip()])
+            set_row("Libvirt: networks", True, preview or "ok")
+        else:
+            set_row("Libvirt: networks", False, nets_out)
+            problems.append("Ensure at least one libvirt network exists and is accessible")
+
+        # Host resources
+        cpu = "unknown"
+        cores = "unknown"
+        try:
+            ok_cpu, out = run(["lscpu"], timeout=5) if which("lscpu") else (False, "")
+            if ok_cpu:
+                model = None
+                cpus = None
+                for line in out.splitlines():
+                    if line.startswith("Model name:"):
+                        model = line.split(":", 1)[1].strip()
+                    if line.startswith("CPU(s):"):
+                        cpus = line.split(":", 1)[1].strip()
+                cpu = model or "unknown"
+                cores = cpus or "unknown"
+        except Exception:
+            pass
+        set_row("Host: CPU", True, f"{cpu} / CPUs: {cores}")
+
+        mem_total, mem_avail = read_meminfo()
+        set_row("Host: RAM", True, f"Total {mem_total} / Available {mem_avail}")
+
+        # Disk overview
+        try:
+            du = shutil.disk_usage(str(REPO_ROOT))
+            free_gb = du.free / 1024 / 1024 / 1024
+            set_row("Host: Disk (repo)", True, f"Free {free_gb:.1f} GiB at {REPO_ROOT}")
+        except Exception as exc:
+            set_row("Host: Disk (repo)", False, str(exc))
+
+        # GPU best-effort
+        gpu_details = "unknown"
+        if which("lspci"):
+            ok_gpu, out = run(["lspci"], timeout=5)
+            if ok_gpu:
+                lines = [l for l in out.splitlines() if "vga" in l.lower() or "3d" in l.lower()]
+                gpu_details = "; ".join(lines[:3]) or "no GPU entries found"
+                if any("nvidia" in l.lower() for l in lines) and which("nvidia-smi"):
+                    ok_n, nout = run(["nvidia-smi"], timeout=5)
+                    if ok_n:
+                        gpu_details += " | nvidia-smi: " + (nout.splitlines()[0] if nout else "ok")
+        set_row("Host: GPU", True, gpu_details)
+
+        self.preflight_required_ok = required_ok
+        if required_ok:
+            self.preflight_hint.setText("All required checks passed. You can continue.")
+            self.preflight_hint.setStyleSheet("color: #27ae60; font-weight: 600;")
+        else:
+            suggestions = "\n".join(f"- {p}" for p in sorted(set(problems)))
+            self.preflight_hint.setText("Fix these before continuing:\n" + suggestions)
+            self.preflight_hint.setStyleSheet("color: #da4453; font-weight: 600;")
+
+        self._update_nav()
 
     def _reset_action_button(self, button: QPushButton) -> None:
         button.setProperty("result", "")
@@ -976,12 +1173,13 @@ class LabWizardWindow(QMainWindow):
         self._update_nav()
 
     def go_next(self) -> None:
-        if self.pages.currentIndex() == 0:
+        # With preflight inserted at index 0, the previous special-case indices shift by +1.
+        if self.pages.currentIndex() == 1:
             self._capture_state_from_widgets()
             self._render_review()
-        elif self.pages.currentIndex() == 1:
-            self._refresh_assignment_list()
         elif self.pages.currentIndex() == 2:
+            self._refresh_assignment_list()
+        elif self.pages.currentIndex() == 3:
             self._render_review()
         index = min(self.pages.count() - 1, self.pages.currentIndex() + 1)
         self.pages.setCurrentIndex(index)
@@ -991,7 +1189,12 @@ class LabWizardWindow(QMainWindow):
         index = self.pages.currentIndex()
         self.step_label.setText(self.page_titles[index])
         self.prev_button.setEnabled(index > 0)
-        self.next_button.setEnabled(index < self.pages.count() - 1)
+
+        # Gate progression on preflight required checks.
+        if index == 0:
+            self.next_button.setEnabled(self.preflight_required_ok)
+        else:
+            self.next_button.setEnabled(index < self.pages.count() - 1)
 
     def _generated_inventory_path(self) -> Path:
         return generated_dir(APP_ROOT) / "inventory.current.yml"
@@ -1344,9 +1547,12 @@ class LabWizardWindow(QMainWindow):
 
         buttons = QHBoxLayout()
         retry_button = QPushButton("Retry")
+        retry_note = QLabel("This may take several minutes")
+        retry_note.setStyleSheet("color: #cfcfcf;")
         next_button = QPushButton("Next")
         cancel_button = QPushButton("Cancel")
         buttons.addWidget(retry_button)
+        buttons.addWidget(retry_note)
         buttons.addStretch(1)
         buttons.addWidget(next_button)
         buttons.addWidget(cancel_button)
@@ -1364,10 +1570,12 @@ class LabWizardWindow(QMainWindow):
                 value_label.setWordWrap(True)
                 form.addRow(key_label, value_label)
 
-        def run_tests() -> None:
+        def run_tests() -> bool:
             table.setRowCount(0)
             results.clear()
             success_map.clear()
+
+            all_ok = True
 
             for node in nodes:
                 guest_info = self._virsh_qemu_agent(node.name, "guest-info")
@@ -1377,6 +1585,7 @@ class LabWizardWindow(QMainWindow):
                 os_ok = bool(osinfo and isinstance(osinfo, dict) and "return" in osinfo)
 
                 overall_ok = guest_ok and os_ok
+                all_ok = all_ok and overall_ok
                 success_map[node.name] = overall_ok
 
                 results[node.name] = {
@@ -1405,6 +1614,9 @@ class LabWizardWindow(QMainWindow):
             if table.rowCount() > 0:
                 table.selectRow(0)
 
+            next_button.setEnabled(all_ok)
+            return all_ok
+
         def on_row_changed() -> None:
             row = table.currentRow()
             if row < 0:
@@ -1418,18 +1630,54 @@ class LabWizardWindow(QMainWindow):
             set_form(guest_info_form, self._guest_info_fields(payloads.get("guest_info")))
             set_form(osinfo_form, self._osinfo_fields(payloads.get("osinfo")))
 
+        timer = QTimer(dialog)
+        timer.setInterval(5000)
+
+        auto_retry = {"active": False}
+
+        def stop_auto_retry() -> None:
+            auto_retry["active"] = False
+            timer.stop()
+            retry_button.setText("Retry")
+
+        def start_auto_retry() -> None:
+            auto_retry["active"] = True
+            retry_button.setText("Stop")
+
+        def tick_retry() -> None:
+            all_ok = run_tests()
+            if all_ok:
+                stop_auto_retry()
+
+        def on_retry_clicked() -> None:
+            if auto_retry["active"]:
+                stop_auto_retry()
+                return
+            # Immediate run, then keep retrying every 5s until success.
+            start_auto_retry()
+            tick_retry()
+            if auto_retry["active"]:
+                timer.start()
+
         table.currentCellChanged.connect(lambda *_: on_row_changed())
-        retry_button.clicked.connect(run_tests)
+        retry_button.clicked.connect(on_retry_clicked)
+        timer.timeout.connect(tick_retry)
 
         accepted = {"ok": False}
 
         def on_next() -> None:
+            stop_auto_retry()
             accepted["ok"] = True
             dialog.accept()
 
-        next_button.clicked.connect(on_next)
-        cancel_button.clicked.connect(dialog.reject)
+        def on_cancel() -> None:
+            stop_auto_retry()
+            dialog.reject()
 
+        next_button.clicked.connect(on_next)
+        cancel_button.clicked.connect(on_cancel)
+
+        next_button.setEnabled(False)
         run_tests()
         dialog.exec()
         if not accepted["ok"]:
