@@ -197,11 +197,10 @@ class LabWizardWindow(QMainWindow):
         self.save_profile_button.clicked.connect(self.save_current_profile)
         self.load_profile_button.clicked.connect(self.load_selected_profile)
 
+        # Profile controls are shown on the Playbooks screen (not in the global top bar).
         top_bar = QHBoxLayout()
-        top_bar.addWidget(QLabel("Profile"))
-        top_bar.addWidget(self.profile_combo, 1)
-        top_bar.addWidget(self.load_profile_button)
-        top_bar.addWidget(self.save_profile_button)
+        top_bar.addWidget(QLabel("K8s Terraform Lab Wizard"))
+        top_bar.addStretch(1)
 
         self.pages = QStackedWidget()
         self.page_titles = [
@@ -229,9 +228,9 @@ class LabWizardWindow(QMainWindow):
         self._build_target_page()
         self._build_review_page()
         self._build_run_page()
-        self._apply_top_bar_icons()
         self._apply_page2_icons()
         self._apply_run_page_icons()
+        self._apply_profile_icons()
         self._refresh_from_state()
         self._run_preflight_checks()
 
@@ -365,7 +364,17 @@ class LabWizardWindow(QMainWindow):
 
     def _build_playbook_page(self) -> None:
         page = QWidget()
-        layout = QHBoxLayout(page)
+        outer = QVBoxLayout(page)
+
+        # Profile controls live here (requested: only on screen 2 / Playbooks)
+        profile_row = QHBoxLayout()
+        profile_row.addWidget(QLabel("Profile"))
+        profile_row.addWidget(self.profile_combo, 1)
+        profile_row.addWidget(self.load_profile_button)
+        profile_row.addWidget(self.save_profile_button)
+        outer.addLayout(profile_row)
+
+        layout = QHBoxLayout()
 
         self.playbook_list = QListWidget()
         self.playbook_list.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -402,6 +411,8 @@ class LabWizardWindow(QMainWindow):
         right = QWidget()
         right.setLayout(details_box)
         layout.addWidget(right, 3)
+
+        outer.addLayout(layout, 1)
         self.pages.addWidget(page)
 
     def _build_target_page(self) -> None:
@@ -987,7 +998,7 @@ class LabWizardWindow(QMainWindow):
     def _icon_refresh(self):
         return qta.icon("fa5s.sync-alt", color="#ffffff")
 
-    def _apply_top_bar_icons(self) -> None:
+    def _apply_profile_icons(self) -> None:
         self.save_profile_button.setIcon(self._icon_save())
         self.load_profile_button.setIcon(self._icon_load())
 
@@ -1275,6 +1286,10 @@ class LabWizardWindow(QMainWindow):
         )
         return False
 
+    def _show_run_page(self) -> None:
+        self.pages.setCurrentIndex(self.pages.count() - 1)
+        self._update_nav()
+
     def run_terraform_plan(self) -> None:
         if not check_mkisofs_available():
             QMessageBox.critical(
@@ -1298,8 +1313,7 @@ class LabWizardWindow(QMainWindow):
         self.run_summary.setText(
             f"Running Terraform Plan.\nterraform.tfvars.json: {tfvars_path}"
         )
-        self.pages.setCurrentIndex(4)
-        self._update_nav()
+        self._show_run_page()
         self.runner = CommandRunner(commands, [])
         self.runner.command_started.connect(lambda command: self.log_output.appendPlainText(f"$ {command}"))
         self.runner.log_line.connect(self.log_output.appendPlainText)
@@ -1320,8 +1334,7 @@ class LabWizardWindow(QMainWindow):
         commands = build_terraform_apply(REPO_ROOT)
         self.log_output.clear()
         self.run_summary.setText("Running Terraform Apply.")
-        self.pages.setCurrentIndex(4)
-        self._update_nav()
+        self._show_run_page()
         self.test_ssh_button.setEnabled(False)  # Disable until IPs are discovered
         self.runner = CommandRunner(commands, [])
         self.runner.command_started.connect(lambda command: self.log_output.appendPlainText(f"$ {command}"))
@@ -1549,10 +1562,14 @@ class LabWizardWindow(QMainWindow):
         retry_button = QPushButton("Retry")
         retry_note = QLabel("This may take several minutes")
         retry_note.setStyleSheet("color: #cfcfcf;")
+        retry_countdown = QLabel("")
+        retry_countdown.setStyleSheet("color: #8ab4f8; font-weight: 600;")
+        retry_countdown.setVisible(False)
         next_button = QPushButton("Next")
         cancel_button = QPushButton("Cancel")
         buttons.addWidget(retry_button)
         buttons.addWidget(retry_note)
+        buttons.addWidget(retry_countdown)
         buttons.addStretch(1)
         buttons.addWidget(next_button)
         buttons.addWidget(cancel_button)
@@ -1633,21 +1650,34 @@ class LabWizardWindow(QMainWindow):
         timer = QTimer(dialog)
         timer.setInterval(5000)
 
-        auto_retry = {"active": False}
+        countdown_timer = QTimer(dialog)
+        countdown_timer.setInterval(1000)
+
+        auto_retry = {"active": False, "remaining": 0}
 
         def stop_auto_retry() -> None:
             auto_retry["active"] = False
+            auto_retry["remaining"] = 0
             timer.stop()
+            countdown_timer.stop()
             retry_button.setText("Retry")
+            retry_countdown.setVisible(False)
 
         def start_auto_retry() -> None:
             auto_retry["active"] = True
             retry_button.setText("Stop")
+            auto_retry["remaining"] = 5
+            retry_countdown.setText("Next retry in 5s")
+            retry_countdown.setVisible(True)
+            countdown_timer.start()
 
         def tick_retry() -> None:
             all_ok = run_tests()
             if all_ok:
                 stop_auto_retry()
+                return
+            auto_retry["remaining"] = 5
+            retry_countdown.setText("Next retry in 5s")
 
         def on_retry_clicked() -> None:
             if auto_retry["active"]:
@@ -1660,8 +1690,17 @@ class LabWizardWindow(QMainWindow):
                 timer.start()
 
         table.currentCellChanged.connect(lambda *_: on_row_changed())
+        def tick_countdown() -> None:
+            if not auto_retry["active"]:
+                retry_countdown.setVisible(False)
+                return
+            if auto_retry["remaining"] > 0:
+                auto_retry["remaining"] -= 1
+            retry_countdown.setText(f"Next retry in {auto_retry['remaining']}s")
+
         retry_button.clicked.connect(on_retry_clicked)
         timer.timeout.connect(tick_retry)
+        countdown_timer.timeout.connect(tick_countdown)
 
         accepted = {"ok": False}
 
