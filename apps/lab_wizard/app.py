@@ -180,13 +180,30 @@ class LabWizardWindow(QMainWindow):
         # Apply dark, card-based styling (Termix-inspired)
         self._apply_dark_theme()
 
+        # Initial scan so _default_state can seed playbook assignments.
+        self.scanned_playbooks: list[PlaybookInfo] = scan_playbooks(DEFAULT_PLAYBOOKS_ROOT)
         self.state = self._default_state()
 
         # Resolve configurable roots
-        self.terraform_root = Path(self.state.terraform_root) if self.state.terraform_root else DEFAULT_TERRAFORM_ROOT
-        self.playbooks_root = Path(self.state.playbooks_root) if self.state.playbooks_root else DEFAULT_PLAYBOOKS_ROOT
+        self.terraform_root = (
+            Path(self.state.terraform_root)
+            if self.state.terraform_root
+            else DEFAULT_TERRAFORM_ROOT
+        )
+        self.playbooks_root = (
+            Path(self.state.playbooks_root)
+            if self.state.playbooks_root
+            else DEFAULT_PLAYBOOKS_ROOT
+        )
 
-        self.scanned_playbooks: list[PlaybookInfo] = scan_playbooks(self.playbooks_root)
+        # Re-scan playbooks from the configured root and rebuild assignments.
+        self.scanned_playbooks = scan_playbooks(self.playbooks_root)
+        existing = {a.playbook_path: a for a in self.state.playbooks}
+        rebuilt: list[PlaybookAssignment] = []
+        for pb in self.scanned_playbooks:
+            prior = existing.get(pb.relative_path, PlaybookAssignment(pb.relative_path))
+            rebuilt.append(replace(prior, playbook_path=pb.relative_path))
+        self.state = replace(self.state, playbooks=rebuilt)
         self.runner: CommandRunner | None = None
         self.ssh_connected = False
         self.discovered_nodes: list[DiscoveredNode] = []
